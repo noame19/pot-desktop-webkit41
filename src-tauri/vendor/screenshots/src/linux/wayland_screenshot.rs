@@ -200,7 +200,9 @@ fn org_gnome_shell_screenshot(conn: &Connection) -> Result<(Vec<u8>, u32, u32)> 
     // Always grab the whole screen and crop locally: a compositor-side crop
     // would return a differently sized frame, and the caller needs to know the
     // real size it is cropping into.
-    proxy.method_call(
+    // The explicit `::<(), _, _, _>` keeps rustc from inferring the return type
+    // through never-type fallback (denied under rust_2024_compatibility).
+    proxy.method_call::<(), _, _, _>(
         "org.gnome.Shell.Screenshot",
         "Screenshot",
         (false, false, &filename),
@@ -248,7 +250,7 @@ fn org_freedesktop_portal_screenshot(conn: &Connection) -> Result<(Vec<u8>, u32,
     options.insert(String::from("modal"), Variant(Box::new(true)));
     options.insert(String::from("interactive"), Variant(Box::new(false)));
 
-    proxy.method_call(
+    proxy.method_call::<(), _, _, _>(
         "org.freedesktop.portal.Screenshot",
         "Screenshot",
         ("", options),
