@@ -153,7 +153,10 @@
                 "ocr_translate": "Screenshot Translation",
                 "is_register": "The hotkey is already registered",
                 "success": "Hotkey register success",
-                "set_hotkey": "Press to Set Hotkey"
+                "set_hotkey": "Press to Set Hotkey",
+                "portal_notice": "This desktop manages global shortcuts itself. Change the keys in the system settings.",
+                "portal_open_settings": "Open shortcut settings",
+                "portal_title": "System global shortcuts"
             },
             "service": {
                 "label": "Service",

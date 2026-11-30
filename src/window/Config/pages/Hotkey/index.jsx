@@ -5,7 +5,7 @@ import { CardBody } from '@nextui-org/react';
 import { Button } from '@nextui-org/react';
 import { Input } from '@nextui-org/react';
 import { Card } from '@nextui-org/react';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { useConfig } from '../../../../hooks/useConfig';
 import { useToastStyle } from '../../../../hooks';
@@ -45,7 +45,97 @@ const keyMap = {
     Suspend: 'Suspend',
 };
 
-export default function Hotkey() {
+function keyDown(e, setKey) {
+    e.preventDefault();
+    if (e.keyCode === 8) {
+        setKey('');
+        return;
+    }
+    let newValue = '';
+    if (e.ctrlKey) {
+        newValue = 'Ctrl';
+    }
+    if (e.shiftKey) {
+        newValue = `${newValue}${newValue.length > 0 ? '+' : ''}Shift`;
+    }
+    if (e.metaKey) {
+        newValue = `${newValue}${newValue.length > 0 ? '+' : ''}${osType === 'Darwin' ? 'Command' : 'Super'}`;
+    }
+    if (e.altKey) {
+        newValue = `${newValue}${newValue.length > 0 ? '+' : ''}Alt`;
+    }
+    let code = e.code;
+    if (code.startsWith('Key')) {
+        code = code.substring(3);
+    } else if (code.startsWith('Digit')) {
+        code = code.substring(5);
+    } else if (code.startsWith('Numpad')) {
+        code = 'Num' + code.substring(6);
+    } else if (code.startsWith('Arrow')) {
+        code = code.substring(5);
+    } else if (code.startsWith('Intl')) {
+        code = code.substring(4);
+    } else if (/F\d+/.test(code)) {
+    } else if (keyMap[code] !== undefined) {
+        code = keyMap[code];
+    } else {
+        code = '';
+    }
+    setKey(`${newValue}${newValue.length > 0 && code.length > 0 ? '+' : ''}${code}`);
+}
+
+/**
+ * Wayland session: the desktop owns the key bindings.
+ *
+ * pot cannot grab keys itself there (X11 grabs are never delivered), so it asks
+ * the compositor for the four shortcuts once. KDE shows one confirmation dialog
+ * and afterwards manages them in its own settings, which is where the user has
+ * to go to change them.
+ */
+function PortalHotkey() {
+    const { t } = useTranslation();
+    const toastStyle = useToastStyle();
+    const [opening, setOpening] = useState(false);
+    const [shortcuts, setShortcuts] = useState([]);
+
+    useEffect(() => {
+        // The labels come from the backend so the confirmation dialog and this
+        // page always use the same wording.
+        invoke('portal_shortcut_list').then(
+            (list) => setShortcuts(list || []),
+            () => setShortcuts([])
+        );
+    }, []);
+
+    function openSettings() {
+        setOpening(true);
+        invoke('portal_shortcut_configure')
+            .catch((e) => toast.error(String(e), { style: toastStyle }))
+            .finally(() => setOpening(false));
+    }
+
+    return (
+        <Card>
+            <Toaster />
+            <CardBody>
+                <div className='config-item flex-col items-start gap-3'>
+                    <h3 className='my-auto'>{t('config.hotkey.portal_title')}</h3>
+                    <p className='text-small opacity-70'>{t('config.hotkey.portal_notice')}</p>
+                    <ul className='text-small opacity-70 list-disc pl-5'>
+                        {shortcuts.map(([id, label]) => (
+                            <li key={id}>{label}</li>
+                        ))}
+                    </ul>
+                    <Button size='sm' variant='flat' isLoading={opening} onPress={openSettings}>
+                        {t('config.hotkey.portal_open_settings')}
+                    </Button>
+                </div>
+            </CardBody>
+        </Card>
+    );
+}
+
+function X11Hotkey() {
     const [selectionTranslate, setSelectionTranslate] = useConfig('hotkey_selection_translate', '');
     const [inputTranslate, setInputTranslate] = useConfig('hotkey_input_translate', '');
     const [ocrRecognize, setOcrRecognize] = useConfig('hotkey_ocr_recognize', '');
@@ -53,45 +143,6 @@ export default function Hotkey() {
 
     const { t } = useTranslation();
     const toastStyle = useToastStyle();
-
-    function keyDown(e, setKey) {
-        e.preventDefault();
-        if (e.keyCode === 8) {
-            setKey('');
-        } else {
-            let newValue = '';
-            if (e.ctrlKey) {
-                newValue = 'Ctrl';
-            }
-            if (e.shiftKey) {
-                newValue = `${newValue}${newValue.length > 0 ? '+' : ''}Shift`;
-            }
-            if (e.metaKey) {
-                newValue = `${newValue}${newValue.length > 0 ? '+' : ''}${osType === 'Darwin' ? 'Command' : 'Super'}`;
-            }
-            if (e.altKey) {
-                newValue = `${newValue}${newValue.length > 0 ? '+' : ''}Alt`;
-            }
-            let code = e.code;
-            if (code.startsWith('Key')) {
-                code = code.substring(3);
-            } else if (code.startsWith('Digit')) {
-                code = code.substring(5);
-            } else if (code.startsWith('Numpad')) {
-                code = 'Num' + code.substring(6);
-            } else if (code.startsWith('Arrow')) {
-                code = code.substring(5);
-            } else if (code.startsWith('Intl')) {
-                code = code.substring(4);
-            } else if (/F\d+/.test(code)) {
-            } else if (keyMap[code] !== undefined) {
-                code = keyMap[code];
-            } else {
-                code = '';
-            }
-            setKey(`${newValue}${newValue.length > 0 && code.length > 0 ? '+' : ''}${code}`);
-        }
-    }
 
     function registerHandler(name, key) {
         isRegistered(key).then((res) => {
@@ -113,135 +164,68 @@ export default function Hotkey() {
         });
     }
 
+    const items = [
+        ['hotkey_selection_translate', 'selection_translate', selectionTranslate, setSelectionTranslate],
+        ['hotkey_input_translate', 'input_translate', inputTranslate, setInputTranslate],
+        ['hotkey_ocr_recognize', 'ocr_recognize', ocrRecognize, setOcrRecognize],
+        ['hotkey_ocr_translate', 'ocr_translate', ocrTranslate, setOcrTranslate],
+    ];
+
     return (
         <Card>
             <Toaster />
             <CardBody>
-                <div className='config-item'>
-                    <h3 className='my-auto'>{t('config.hotkey.selection_translate')}</h3>
-                    {selectionTranslate !== null && (
-                        <Input
-                            type='hotkey'
-                            variant='bordered'
-                            value={selectionTranslate}
-                            label={t('config.hotkey.set_hotkey')}
-                            className='max-w-[50%]'
-                            onKeyDown={(e) => {
-                                keyDown(e, setSelectionTranslate);
-                            }}
-                            onFocus={() => {
-                                unregister(selectionTranslate);
-                                setSelectionTranslate('');
-                            }}
-                            endContent={
-                                <Button
-                                    size='sm'
-                                    variant='flat'
-                                    className={`${selectionTranslate === '' && 'hidden'}`}
-                                    onPress={() => {
-                                        registerHandler('hotkey_selection_translate', selectionTranslate);
-                                    }}
-                                >
-                                    {t('common.ok')}
-                                </Button>
-                            }
-                        />
-                    )}
-                </div>
-                <div className='config-item'>
-                    <h3 className='my-auto'>{t('config.hotkey.input_translate')}</h3>
-                    {inputTranslate !== null && (
-                        <Input
-                            type='hotkey'
-                            variant='bordered'
-                            value={inputTranslate}
-                            label={t('config.hotkey.set_hotkey')}
-                            className='max-w-[50%]'
-                            onKeyDown={(e) => {
-                                keyDown(e, setInputTranslate);
-                            }}
-                            onFocus={() => {
-                                unregister(inputTranslate);
-                                setInputTranslate('');
-                            }}
-                            endContent={
-                                <Button
-                                    size='sm'
-                                    variant='flat'
-                                    className={`${inputTranslate === '' && 'hidden'}`}
-                                    onPress={() => {
-                                        registerHandler('hotkey_input_translate', inputTranslate);
-                                    }}
-                                >
-                                    {t('common.ok')}
-                                </Button>
-                            }
-                        />
-                    )}
-                </div>
-                <div className='config-item'>
-                    <h3 className='my-auto'>{t('config.hotkey.ocr_recognize')}</h3>
-                    {ocrRecognize !== null && (
-                        <Input
-                            type='hotkey'
-                            variant='bordered'
-                            value={ocrRecognize}
-                            label={t('config.hotkey.set_hotkey')}
-                            className='max-w-[50%]'
-                            onKeyDown={(e) => {
-                                keyDown(e, setOcrRecognize);
-                            }}
-                            onFocus={() => {
-                                unregister(ocrRecognize);
-                                setOcrRecognize('');
-                            }}
-                            endContent={
-                                <Button
-                                    size='sm'
-                                    variant='flat'
-                                    className={`${ocrRecognize === '' && 'hidden'}`}
-                                    onPress={() => {
-                                        registerHandler('hotkey_ocr_recognize', ocrRecognize);
-                                    }}
-                                >
-                                    {t('common.ok')}
-                                </Button>
-                            }
-                        />
-                    )}
-                </div>
-                <div className='config-item'>
-                    <h3 className='my-auto'>{t('config.hotkey.ocr_translate')}</h3>
-                    {ocrTranslate !== null && (
-                        <Input
-                            type='hotkey'
-                            variant='bordered'
-                            value={ocrTranslate}
-                            label={t('config.hotkey.set_hotkey')}
-                            className='max-w-[50%]'
-                            onKeyDown={(e) => {
-                                keyDown(e, setOcrTranslate);
-                            }}
-                            onFocus={() => {
-                                unregister(ocrTranslate);
-                                setOcrTranslate('');
-                            }}
-                            endContent={
-                                <Button
-                                    size='sm'
-                                    variant='flat'
-                                    className={`${ocrTranslate === '' && 'hidden'}`}
-                                    onPress={() => {
-                                        registerHandler('hotkey_ocr_translate', ocrTranslate);
-                                    }}
-                                >
-                                    {t('common.ok')}
-                                </Button>
-                            }
-                        />
-                    )}
-                </div>
+                {items.map(([configKey, labelKey, value, setValue]) => (
+                    <div className='config-item' key={configKey}>
+                        <h3 className='my-auto'>{t(`config.hotkey.${labelKey}`)}</h3>
+                        {value !== null && (
+                            <Input
+                                type='hotkey'
+                                variant='bordered'
+                                value={value}
+                                label={t('config.hotkey.set_hotkey')}
+                                className='max-w-[50%]'
+                                onKeyDown={(e) => {
+                                    keyDown(e, setValue);
+                                }}
+                                onFocus={() => {
+                                    unregister(value);
+                                    setValue('');
+                                }}
+                                endContent={
+                                    <Button
+                                        size='sm'
+                                        variant='flat'
+                                        className={`${value === '' && 'hidden'}`}
+                                        onPress={() => {
+                                            registerHandler(configKey, value);
+                                        }}
+                                    >
+                                        {t('common.ok')}
+                                    </Button>
+                                }
+                            />
+                        )}
+                    </div>
+                ))}
             </CardBody>
         </Card>
     );
+}
+
+export default function Hotkey() {
+    // Decide once, when the page opens: on Wayland the desktop owns the keys.
+    const [portal, setPortal] = useState(null);
+
+    useEffect(() => {
+        invoke('is_portal_shortcuts').then(
+            (res) => setPortal(!!res),
+            () => setPortal(false)
+        );
+    }, []);
+
+    if (portal === null) {
+        return null;
+    }
+    return portal ? <PortalHotkey /> : <X11Hotkey />;
 }

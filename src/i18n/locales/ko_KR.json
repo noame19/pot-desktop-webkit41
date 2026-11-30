@@ -195,7 +195,10 @@
                 "ocr_translate": "스크린샷 번역",
                 "is_register": "해당 단축키는 이미 등록되어 있습니다",
                 "success": "단축키가 정상 등록되었습니다",
-                "set_hotkey": "설정하려는 단축키를 입력하세요"
+                "set_hotkey": "설정하려는 단축키를 입력하세요",
+                "portal_notice": "이 데스크톱은 전역 단축키를 직접 관리합니다. 시스템 설정에서 키를 변경하십시오.",
+                "portal_open_settings": "단축키 설정 열기",
+                "portal_title": "시스템 전역 단축키"
             },
             "service": {
                 "label": "서비스",

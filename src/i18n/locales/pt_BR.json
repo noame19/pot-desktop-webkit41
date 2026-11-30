@@ -153,7 +153,10 @@
                 "ocr_translate": "Tradução de Imagem",
                 "is_register": "O atalho já está registrado",
                 "success": "Atalho registrado com sucesso",
-                "set_hotkey": "Pressione para Definir a Tecla de Atalho"
+                "set_hotkey": "Pressione para Definir a Tecla de Atalho",
+                "portal_notice": "Este ambiente gerencia os atalhos globais. Altere as teclas nas configurações do sistema.",
+                "portal_open_settings": "Abrir configurações de atalhos",
+                "portal_title": "Atalhos globais do sistema"
             },
             "service": {
                 "label": "Serviço",

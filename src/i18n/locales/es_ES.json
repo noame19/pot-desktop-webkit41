@@ -145,7 +145,10 @@
                 "label": "Atajo de teclado",
                 "selection_translate": "Traducción de selección",
                 "ocr_translate": "Traducción de captura de pantalla",
-                "ocr_recognize": "Reconocimiento de texto"
+                "ocr_recognize": "Reconocimiento de texto",
+                "portal_notice": "Este escritorio gestiona sus propios atajos globales. Cambie las teclas en la configuración del sistema.",
+                "portal_open_settings": "Abrir ajustes de atajos",
+                "portal_title": "Atajos globales del sistema"
             },
             "service": {
                 "translate": "Traducir",

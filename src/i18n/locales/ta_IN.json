@@ -144,7 +144,10 @@
                 "ocr_translate": "திரைக்காட்சி மொழிபெயர்ப்பு",
                 "is_register": "ஆட்கி ஏற்கனவே பதிவு செய்யப்பட்டுள்ளது",
                 "success": "ஆட்கி பதிவு செய்",
-                "set_hotkey": "ஆட்ச்கியை அமைக்க அழுத்தவும்"
+                "set_hotkey": "ஆட்ச்கியை அமைக்க அழுத்தவும்",
+                "portal_notice": "This desktop manages global shortcuts itself. Change the keys in the system settings.",
+                "portal_open_settings": "Open shortcut settings",
+                "portal_title": "System global shortcuts"
             },
             "service": {
                 "label": "பணி",

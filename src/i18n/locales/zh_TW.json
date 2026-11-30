@@ -153,7 +153,10 @@
                 "ocr_translate": "截圖翻譯",
                 "is_register": "該快速鍵已被註冊",
                 "success": "快速鍵註冊成功",
-                "set_hotkey": "按下設定快速鍵"
+                "set_hotkey": "按下設定快速鍵",
+                "portal_notice": "目前桌面由系統管理全域快速鍵，按鍵請在系統設定裡修改。",
+                "portal_open_settings": "開啟系統快速鍵設定",
+                "portal_title": "系統全域快速鍵"
             },
             "service": {
                 "label": "服務設定",

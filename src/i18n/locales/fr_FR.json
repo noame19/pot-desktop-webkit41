@@ -388,7 +388,10 @@
                 "title": "Paramètres des raccourcis",
                 "selection_translate": "Traduction de la sélection",
                 "ocr_recognize": "Reconnaissance de texte",
-                "set_hotkey": "Appuyer pour définir"
+                "set_hotkey": "Appuyer pour définir",
+                "portal_notice": "Ce bureau gère lui-même les raccourcis globaux. Modifiez les touches dans les paramètres système.",
+                "portal_open_settings": "Ouvrir les paramètres de raccourcis",
+                "portal_title": "Raccourcis globaux du système"
             },
             "service": {
                 "add_service": "Ajouter un service",

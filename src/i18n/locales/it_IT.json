@@ -350,7 +350,10 @@
                 "title": "Impostazioni dei tasti di scelta rapida",
                 "set_hotkey": "Premere per impostare il tasto di scelta rapida",
                 "selection_translate": "Selezione traduzione",
-                "ocr_recognize": "Riconoscimento del testo"
+                "ocr_recognize": "Riconoscimento del testo",
+                "portal_notice": "Questo desktop gestisce da sé le scorciatoie globali. Modifica i tasti nelle impostazioni di sistema.",
+                "portal_open_settings": "Apri impostazioni scorciatoie",
+                "portal_title": "Scorciatoie globali di sistema"
             },
             "service": {
                 "add_service": "Aggiungi servizio",

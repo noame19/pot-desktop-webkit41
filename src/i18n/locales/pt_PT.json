@@ -388,7 +388,10 @@
                 "title": "Configurações de Atalhos",
                 "set_hotkey": "Pressione para Definir a Tecla de Atalho",
                 "selection_translate": "Traduzir Selecionado",
-                "ocr_recognize": "Reconhecimento de Texto"
+                "ocr_recognize": "Reconhecimento de Texto",
+                "portal_notice": "Este ambiente gere os atalhos globais. Altere as teclas nas definições do sistema.",
+                "portal_open_settings": "Abrir definições de atalhos",
+                "portal_title": "Atalhos globais do sistema"
             },
             "service": {
                 "add_service": "Adicionar Serviço",

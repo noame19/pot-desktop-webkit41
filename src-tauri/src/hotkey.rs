@@ -39,9 +39,38 @@ where
     Ok(())
 }
 
-// Register global shortcuts
+/// Do the key bindings belong to the desktop instead of to us?
+///
+/// On Wayland they do: tao grabs X11 keys, and a native Wayland session never
+/// delivers those grabs, so every shortcut would fail to register. The portal
+/// path hands ownership to the compositor, which is the only supported way.
+pub fn uses_portal() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        crate::portal_shortcut::is_wayland()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Register all four shortcuts (or hand the job to the desktop).
 pub fn register_shortcut(shortcut: &str) -> Result<(), String> {
     let app_handle = APP.get().unwrap();
+
+    if uses_portal() {
+        #[cfg(target_os = "linux")]
+        {
+            // The portal binds all four at once; there is no per-shortcut call.
+            return if shortcut == "all" {
+                crate::portal_shortcut::start(app_handle.clone())
+            } else {
+                Ok(())
+            };
+        }
+    }
+
     match shortcut {
         "hotkey_selection_translate" => register(
             app_handle,
@@ -73,6 +102,22 @@ pub fn register_shortcut(shortcut: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn register_shortcut_by_frontend(name: &str, shortcut: &str) -> Result<(), String> {
     let app_handle = APP.get().unwrap();
+
+    if uses_portal() {
+        // The desktop owns the binding. Storing the key only sets the trigger we
+        // propose the next time the desktop asks, so all we do is remember it and
+        // ask the desktop to re-read.
+        set(name, shortcut);
+        #[cfg(target_os = "linux")]
+        {
+            return crate::portal_shortcut::rebind();
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            return Ok(());
+        }
+    }
+
     match name {
         "hotkey_selection_translate" => register(
             app_handle,
@@ -95,4 +140,36 @@ pub fn register_shortcut_by_frontend(name: &str, shortcut: &str) -> Result<(), S
         _ => {}
     }
     Ok(())
+}
+
+/// True when the desktop owns the key bindings (Wayland with the portal).
+#[tauri::command]
+pub fn is_portal_shortcuts() -> bool {
+    uses_portal()
+}
+
+/// Open the desktop's own shortcut settings for pot.
+#[tauri::command]
+pub fn portal_shortcut_configure() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        return crate::portal_shortcut::configure();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("Not supported on this platform".to_string())
+    }
+}
+
+/// The shortcuts this build asks the desktop for, as `(id, label)`.
+#[tauri::command]
+pub fn portal_shortcut_list() -> Vec<(String, String)> {
+    #[cfg(target_os = "linux")]
+    {
+        return crate::portal_shortcut::shortcut_list();
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
 }

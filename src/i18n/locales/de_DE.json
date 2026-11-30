@@ -152,7 +152,10 @@
                 "ocr_translate": "Bildschirmfoto-Übersetzung",
                 "is_register": "Die Tastenkombination ist bereits registriert",
                 "success": "Tastenkombination erfolgreich registriert",
-                "set_hotkey": "Drücken Sie zum Festlegen des Hotkeys"
+                "set_hotkey": "Drücken Sie zum Festlegen des Hotkeys",
+                "portal_notice": "Dieser Desktop verwaltet globale Tastenkürzel selbst. Ändern Sie die Tasten in den Systemeinstellungen.",
+                "portal_open_settings": "Tastenkürzel-Einstellungen öffnen",
+                "portal_title": "Globale Systemtastenkürzel"
             },
             "service": {
                 "label": "Dienst",

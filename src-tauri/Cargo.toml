@@ -50,7 +50,10 @@ windows = {version="0.58.0",features= ["Win32_UI_WindowsAndMessaging", "Win32_Fo
 window-shadows = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-#openssl
+# Global shortcuts on Wayland go through org.freedesktop.portal.GlobalShortcuts;
+# tao's XGrabKey path does not work there. dbus is already in the tree as a
+# dependency of the vendored screenshots crate, this makes it a direct one.
+dbus = { version = "0.9.7", features = ["vendored"] }
 
 [features]
 # this feature is used for production builds or when `devPath` points to the filesystem

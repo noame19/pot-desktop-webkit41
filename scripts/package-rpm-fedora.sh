@@ -88,6 +88,7 @@ install -m644 src-tauri/icons/icon.png \
   "$stage/usr/share/icons/hicolor/512x512/apps/pot.png"
 install -m644 LICENSE "$stage/usr/share/licenses/pot/LICENSE"
 files='%{_bindir}/pot
+/usr/share/applications/com.pot-app.desktop.desktop
 /usr/share/applications/pot.desktop
 /usr/share/icons/hicolor/512x512/apps/pot.png
 /usr/share/licenses/pot/LICENSE'
@@ -97,7 +98,7 @@ if [[ -f com.pot_app.pot.metainfo.xml ]]; then
   files+=$'\n/usr/share/metainfo/com.pot_app.pot.metainfo.xml'
 fi
 
-cat > "$stage/usr/share/applications/pot.desktop" <<'DESK'
+cat > "$stage/usr/share/applications/com.pot-app.desktop.desktop" <<'DESK'
 [Desktop Entry]
 Type=Application
 Name=Pot
@@ -110,6 +111,10 @@ Categories=Utility;Translation;
 Keywords=translate;ocr;dictionary;
 StartupWMClass=pot
 DESK
+
+# Keep the old name working for anything that still looks for pot.desktop.
+ln -sf com.pot-app.desktop.desktop \
+  "$stage/usr/share/applications/pot.desktop"
 
 cp -a "$stage/." "$topdir/SOURCES/payload"
 

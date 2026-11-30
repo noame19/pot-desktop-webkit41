@@ -8,6 +8,7 @@ mod config;
 mod error;
 mod hotkey;
 mod lang_detect;
+mod portal_shortcut;
 mod screenshot;
 mod server;
 mod system_ocr;
@@ -139,6 +140,9 @@ fn main() {
             run_binary,
             open_devtools,
             register_shortcut_by_frontend,
+            is_portal_shortcuts,
+            portal_shortcut_configure,
+            portal_shortcut_list,
             update_tray,
             updater_window,
             screenshot,
