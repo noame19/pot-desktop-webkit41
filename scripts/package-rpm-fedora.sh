@@ -31,6 +31,13 @@ command -v rpmbuild >/dev/null || { echo 'Install rpm-build.' >&2; exit 1; }
 version=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['package']['version'])")
 arch=$(uname -m)
 
+# dnf compares version-release, so rebuilding the same upstream version with a
+# release number that never moves is a silent no-op: the old binary stays
+# installed and every fix looks broken. Derive the release from the commit count
+# so each build sorts above the previous one.
+release=$(git rev-list --count HEAD 2>/dev/null || echo 1)
+[[ $release =~ ^[0-9]+$ ]] || release=1
+
 if [[ -n ${BIN:-} ]]; then
   binary=$BIN
 else
@@ -122,7 +129,7 @@ cp -a "$stage/." "$topdir/SOURCES/payload"
 cat > "$topdir/SPECS/pot.spec" <<SPEC
 Name:       pot
 Version:    $version
-Release:    1%{?dist}
+Release:    $release%{?dist}
 Summary:    Cross-platform text translation and OCR app
 License:    GPL-3.0-only
 URL:        https://pot-app.com
@@ -168,7 +175,7 @@ outdir=$root/target/rpm
 mkdir -p "$outdir"
 # Only this architecture's package: a leftover from another matrix leg would
 # otherwise be picked up by the glob below.
-find "$outdir" -maxdepth 1 -name "pot-*-1*.$arch.rpm" -delete
+find "$outdir" -maxdepth 1 -name "pot-*.$arch.rpm" -delete
 find "$topdir/RPMS" -name "*.rpm" -exec cp {} "$outdir/" \;
 rpmfile=$(find "$outdir" -maxdepth 1 -name "*.rpm" | head -1)
 # An unreadable file here means the copy above went wrong; stop before the
