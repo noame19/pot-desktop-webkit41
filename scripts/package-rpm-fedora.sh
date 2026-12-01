@@ -35,8 +35,12 @@ arch=$(uname -m)
 # release number that never moves is a silent no-op: the old binary stays
 # installed and every fix looks broken. Derive the release from the commit count
 # so each build sorts above the previous one.
-release=$(git rev-list --count HEAD 2>/dev/null || echo 1)
-[[ $release =~ ^[0-9]+$ ]] || release=1
+# A shallow clone (depth 1) still reports a count of 1, which would repeat the
+# old "every build is release 1" bug, so fall back to a date stamp in that case.
+release=$(git rev-list --count HEAD 2>/dev/null || echo 0)
+if [[ ! $release =~ ^[0-9]+$ ]] || ((release < 2)); then
+  release=$(date -u +%Y%m%d%H%M)
+fi
 
 if [[ -n ${BIN:-} ]]; then
   binary=$BIN
