@@ -138,11 +138,15 @@ fn token(prefix: &str) -> String {
     format!("pot_{}_{}_{}", prefix, std::process::id(), nanos)
 }
 
+/// The app id the portal associates with pot.
+///
+/// It has to resolve to `<id>.desktop`, and the portal validates that before it
+/// accepts the registration, so this is deliberately the desktop file's base
+/// name and not the tauri bundle identifier. `pot.desktop` ships in every
+/// release, including upgrades from older packages, which keeps the portal
+/// registration working even before the new file name is installed.
 fn app_id() -> String {
-    crate::APP
-        .get()
-        .map(|a| a.config().tauri.bundle.identifier.clone())
-        .unwrap_or_else(|| "com.pot-app.desktop".to_string())
+    "pot".to_string()
 }
 
 /// Label for the dialog, in the UI language when we have it.
