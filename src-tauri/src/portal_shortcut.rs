@@ -369,7 +369,10 @@ impl Worker {
 /// most one queued command.
 fn run_worker(worker: Worker, app: tauri::AppHandle, rx: Receiver<Command>) {
     let mut rule = MatchRule::new_signal(SHORTCUTS_IFACE, "Activated");
-    rule.path = Some(worker.session.clone());
+    // The signal is emitted on the portal object, not on the session: the
+    // session handle is its first *argument*. Matching on the session path here
+    // silently drops every activation.
+    rule.path = Some(Path::from(PORTAL_PATH));
 
     let app_handle = app.clone();
     if let Err(e) = worker.conn.add_match(

@@ -39,7 +39,7 @@ import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as builtinServices from '../../../../services/translate';
 import * as builtinTtsServices from '../../../../services/tts';
 
-import { info, error as logError } from 'tauri-plugin-log-api';
+import { info, error as logError, warn } from 'tauri-plugin-log-api';
 import {
     INSTANCE_NAME_CONFIG_KEY,
     ServiceSourceType,
@@ -328,17 +328,31 @@ export default function TargetArea(props) {
 
     // refresh tts config
     useEffect(() => {
-        if (ttsServiceList && getServiceSouceType(ttsServiceList[0]) === ServiceSourceType.PLUGIN) {
+        // An empty list is the normal case now that no built-in TTS service
+        // ships: reading [0] of it throws, and the throw happens inside an
+        // effect, so React tears the whole translate window down.
+        if (
+            ttsServiceList &&
+            ttsServiceList.length > 0 &&
+            getServiceSouceType(ttsServiceList[0]) === ServiceSourceType.PLUGIN
+        ) {
             readTextFile(`plugins/tts/${getServiceName(ttsServiceList[0])}/info.json`, {
                 dir: BaseDirectory.AppConfig,
             }).then((infoStr) => {
-                setTtsPluginInfo(JSON.parse(infoStr));
+                try {
+                    setTtsPluginInfo(JSON.parse(infoStr));
+                } catch (e) {
+                    warn(`Ignoring unreadable TTS plugin info: ${e}`);
+                }
             });
         }
     }, [ttsServiceList]);
 
     // handle tts speak
     const handleSpeak = async () => {
+        if (!ttsServiceList || ttsServiceList.length === 0) {
+            throw new Error('No text-to-speech service is configured');
+        }
         const instanceKey = ttsServiceList[0];
         if (getServiceSouceType(instanceKey) === ServiceSourceType.PLUGIN) {
             const pluginConfig = serviceInstanceConfigMap[instanceKey];

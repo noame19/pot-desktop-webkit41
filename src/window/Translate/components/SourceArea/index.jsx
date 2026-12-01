@@ -22,12 +22,12 @@ import detect from '../../../../utils/lang_detect';
 import { store } from '../../../../utils/store';
 import { info } from 'tauri-plugin-log-api';
 import { debug } from 'tauri-plugin-log-api';
+import { warn } from 'tauri-plugin-log-api';
 
 export const sourceTextAtom = atom('');
 export const detectLanguageAtom = atom('');
 
 let unlisten = null;
-let timer = null;
 
 export default function SourceArea(props) {
     const { pluginList, serviceInstanceConfigMap } = props;
@@ -178,6 +178,11 @@ export default function SourceArea(props) {
     };
 
     const handleSpeak = async () => {
+        // No built-in TTS service ships any more, so an empty list is expected.
+        // Touching [0] of it would throw and take the window down with it.
+        if (!ttsServiceList || ttsServiceList.length === 0) {
+            throw new Error('No text-to-speech service is configured');
+        }
         const instanceKey = ttsServiceList[0];
         let detected = detectLanguage;
         if (detected === '') {
@@ -226,11 +231,19 @@ export default function SourceArea(props) {
     }, [hideWindow]);
 
     useEffect(() => {
-        if (ttsServiceList && getServiceSouceType(ttsServiceList[0]) === ServiceSourceType.PLUGIN) {
+        if (
+            ttsServiceList &&
+            ttsServiceList.length > 0 &&
+            getServiceSouceType(ttsServiceList[0]) === ServiceSourceType.PLUGIN
+        ) {
             readTextFile(`plugins/tts/${getServiceName(ttsServiceList[0])}/info.json`, {
                 dir: BaseDirectory.AppConfig,
             }).then((infoStr) => {
-                setTtsPluginInfo(JSON.parse(infoStr));
+                try {
+                    setTtsPluginInfo(JSON.parse(infoStr));
+                } catch (e) {
+                    warn(`Ignoring unreadable TTS plugin info: ${e}`);
+                }
             });
         }
     }, [ttsServiceList]);
