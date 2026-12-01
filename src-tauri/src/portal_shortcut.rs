@@ -27,7 +27,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use dbus::arg::{Iter, PropMap, ReadAll, TypeMismatchError, Variant};
+use dbus::arg::{Iter, PropMap, ReadAll, RefArg, TypeMismatchError, Variant};
 use dbus::blocking::Connection;
 use dbus::channel::Token;
 use dbus::message::MatchRule;

@@ -126,7 +126,12 @@ function PortalHotkey() {
                             <li key={id}>{label}</li>
                         ))}
                     </ul>
-                    <Button size='sm' variant='flat' isLoading={opening} onPress={openSettings}>
+                    <Button
+                        size='sm'
+                        variant='flat'
+                        isLoading={opening}
+                        onPress={openSettings}
+                    >
                         {t('config.hotkey.portal_open_settings')}
                     </Button>
                 </div>
@@ -176,7 +181,10 @@ function X11Hotkey() {
             <Toaster />
             <CardBody>
                 {items.map(([configKey, labelKey, value, setValue]) => (
-                    <div className='config-item' key={configKey}>
+                    <div
+                        className='config-item'
+                        key={configKey}
+                    >
                         <h3 className='my-auto'>{t(`config.hotkey.${labelKey}`)}</h3>
                         {value !== null && (
                             <Input
