@@ -262,10 +262,44 @@ export default function SourceArea(props) {
         }
     }, [deleteNewline, incrementalTranslate, recognizeLanguage, recognizeServiceList, hideWindow]);
 
+    // The translate window is built hidden, so the very first measurement runs
+    // with no layout at all: scrollHeight comes back as 0 and the textarea is
+    // left with an inline height of 0px. Nothing re-runs the effect afterwards
+    // because the source text does not change, so the box stays collapsed and
+    // there is nothing to click into. Measure again once the window is really
+    // on screen, and never let the measurement produce 0.
+    const resizeTextArea = () => {
+        const textArea = textAreaRef.current;
+        if (!textArea) {
+            return;
+        }
+        textArea.style.height = '50px';
+        const measured = textArea.scrollHeight;
+        textArea.style.height = (measured > 0 ? measured : 50) + 'px';
+    };
+
     useEffect(() => {
-        textAreaRef.current.style.height = '50px';
-        textAreaRef.current.style.height = textAreaRef.current.scrollHeight + 'px';
+        resizeTextArea();
+        // The window is built hidden and only shown once new_text arrives, so
+        // the measurement above can still run against a zero-size layout.
+        const timers = [0, 50, 200].map((delay) => setTimeout(resizeTextArea, delay));
+        return () => {
+            timers.forEach((timer) => clearTimeout(timer));
+        };
     }, [sourceText]);
+
+    // Last chance to measure: by the time the window has focus it is mapped and
+    // has a real layout, so scrollHeight finally means something.
+    useEffect(() => {
+        const unlistenFocus = listen('tauri://focus', () => {
+            resizeTextArea();
+        });
+        return () => {
+            unlistenFocus.then((f) => {
+                f();
+            });
+        };
+    }, []);
 
     const detect_language = async (text) => {
         setDetectLanguage(await detect(text));
@@ -386,8 +420,9 @@ export default function SourceArea(props) {
                 <CardBody className='bg-content1 p-[12px] pb-0 max-h-[40vh] overflow-y-auto'>
                     <textarea
                         autoFocus
+                        rows={2}
                         ref={textAreaRef}
-                        className={`text-[${appFontSize}px] bg-content1 h-full resize-none outline-none`}
+                        className={`text-[${appFontSize}px] bg-content1 min-h-[50px] w-full resize-none outline-none`}
                         value={sourceText}
                         onKeyDown={keyDown}
                         onChange={(e) => {

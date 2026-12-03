@@ -223,10 +223,50 @@ fn translate_window() -> Window {
     window
 }
 
-pub fn selection_translate() {
+// `selection` 1.2.0 only recognises zwlr_data_control_manager_v1 when it looks
+// for the primary-selection protocol. KWin 6.x advertises ext-data-control
+// instead, so the crate falls back to X11 and returns an empty string on a
+// native Wayland session - the window pops up with nothing in it. Reading the
+// primary selection through wl-paste, which does understand ext-data-control,
+// keeps the behaviour working without dragging in a new wayland stack.
+#[cfg(target_os = "linux")]
+fn wl_paste(arg: &str) -> Option<String> {
+    // `timeout` guards against wl-paste blocking forever when nothing is
+    // selected, which would otherwise freeze the hotkey thread.
+    let output = std::process::Command::new("timeout")
+        .args(["1", "wl-paste", arg])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8(output.stdout).ok()
+}
+
+fn selected_text() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        let wayland = std::env::var("WAYLAND_DISPLAY")
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
+        if wayland {
+            // Only the primary selection: the regular clipboard holds unrelated
+            // stale text and would silently translate the wrong thing.
+            if let Some(text) = wl_paste("--primary") {
+                if !text.trim().is_empty() {
+                    return text;
+                }
+            }
+        }
+    }
+
     use selection::get_text;
+    get_text()
+}
+
+pub fn selection_translate() {
     // Get Selected Text
-    let text = get_text();
+    let text = selected_text();
     if !text.trim().is_empty() {
         let app_handle = APP.get().unwrap();
         // Write into State
