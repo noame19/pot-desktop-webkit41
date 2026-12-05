@@ -118,7 +118,7 @@ async function google_detect(text) {
             method: 'GET',
             headers: { 'content-type': 'application/json' },
             query: {
-                client: 'gtx',
+                client: 'dict-chrome-ex',
                 sl: 'auto',
                 tl: 'zh-CN',
                 hl: 'zh-CN',
