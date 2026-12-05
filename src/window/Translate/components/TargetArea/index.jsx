@@ -39,7 +39,6 @@ import { sourceTextAtom, detectLanguageAtom } from '../SourceArea';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as builtinServices from '../../../../services/translate';
 import * as builtinTtsServices from '../../../../services/tts';
-import { schedule } from '../../../../utils/request';
 import { buildAlignedText, planSegments } from '../../../../utils/segment';
 import {
     alignmentMapAtom,
@@ -284,9 +283,6 @@ export default function TargetArea(props) {
                 const cacheKey = `${translateServiceName}|${LanguageEnum[sourceLanguage]}|${LanguageEnum[newTargetLanguage]}|${trimmedSource}`;
                 let plan = planSegments(service, trimmedSource);
                 const cached = translationCache.current.get(cacheKey);
-                // 所有内置服务的请求都从这里过一道全局并发闸门，
-                // 避免一开一堆服务就把对方接口顶到限流。
-                const run = (fn) => schedule(fn);
                 let task;
                 if (cached) {
                     // 同一段文本 + 同一语言组合，直接复用上次结果，不重复打接口
@@ -294,28 +290,17 @@ export default function TargetArea(props) {
                     task = Promise.resolve(cached);
                 } else if (plan) {
                     const plain = () =>
-                        run(() =>
-                            service.translate(
-                                trimmedSource,
-                                LanguageEnum[sourceLanguage],
-                                LanguageEnum[newTargetLanguage],
-                                {
-                                    config: instanceConfig,
-                                    detect: detectLanguage,
-                                }
-                            )
-                        ).then((v) => ({ text: typeof v === 'string' ? v.trim() : v, plan: null, segments: null }));
-                    task = run(() =>
-                        service.translateSegments(
-                            plan.texts,
-                            LanguageEnum[sourceLanguage],
-                            LanguageEnum[newTargetLanguage],
-                            {
+                        service
+                            .translate(trimmedSource, LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
                                 config: instanceConfig,
                                 detect: detectLanguage,
-                            }
-                        )
-                    )
+                            })
+                            .then((v) => ({ text: typeof v === 'string' ? v.trim() : v, plan: null, segments: null }));
+                    task = service
+                        .translateSegments(plan.texts, LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
+                            config: instanceConfig,
+                            detect: detectLanguage,
+                        })
                         .then((parts) => {
                             const aligned = buildAlignedText(plan, parts);
                             if (aligned === null) {
@@ -336,23 +321,18 @@ export default function TargetArea(props) {
                             return plain();
                         });
                 } else {
-                    task = run(() =>
-                        service.translate(
-                            trimmedSource,
-                            LanguageEnum[sourceLanguage],
-                            LanguageEnum[newTargetLanguage],
-                            {
-                                config: instanceConfig,
-                                detect: detectLanguage,
-                                // 流式输出的服务（openai / ollama / chatglm …）会边翻边回写
-                                setResult: (v) => {
-                                    if (translateID[index] !== id) return;
-                                    setResult(v);
-                                    setHideOnce(false);
-                                },
-                            }
-                        )
-                    ).then((v) => ({ text: typeof v === 'string' ? v.trim() : v, plan: null, segments: null }));
+                    task = service
+                        .translate(trimmedSource, LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
+                            config: instanceConfig,
+                            detect: detectLanguage,
+                            // 流式输出的服务（openai / ollama / chatglm …）会边翻边回写
+                            setResult: (v) => {
+                                if (translateID[index] !== id) return;
+                                setResult(v);
+                                setHideOnce(false);
+                            },
+                        })
+                        .then((v) => ({ text: typeof v === 'string' ? v.trim() : v, plan: null, segments: null }));
                 }
 
                 task.then(
