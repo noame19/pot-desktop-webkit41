@@ -1,192 +1,175 @@
-import { Body, fetch } from '@tauri-apps/api/http';
+import { fetch } from '@tauri-apps/api/http';
 
 import { schedule, withRetry } from '../../../utils/request';
 
-// 谷歌翻译。
+// Google 翻译。
 //
-// 2026 年起 translate_a/single 的 client=gtx 会被大量判成刷接口：GET 请求频繁返回
-// 302 跳 https://www.google.com/sorry/ 或直接 429。实测两条通道仍然可用：
-//   1. POST 表单（参数放 URL，q 放 body）—— 绕开 URL 长度限制，也基本不触发限流；
-//   2. 浏览器词典用的 client=dict-chrome-ex，行为与 gtx 一致。
-// 所以这里改成：短文本走 GET，长文本一律 POST；client 用 dict-chrome-ex。
-// 另外单句翻译之外还提供 translateSegments（逐句批量），用于原文/译文对齐高亮。
-const CLIENT = 'dict-chrome-ex';
+// 2026 年起老的免费接口 `translate_a/single?client=gtx` 会被 302 到
+// https://www.google.com/sorry/index 并返回 429，表现为"动不动就限流"。
+// 改用浏览器翻译扩展（Traduzir-paginas-web）在用的官方 HTML 翻译接口：
+//   POST https://translate-pa.googleapis.com/v1/translateHtml
+// 它需要 X-goog-api-key 头，key 就明写在 Google 自己的翻译脚本里。
+// 这条路只吃 HTML 片段，因此把文本包在 <pre> 里以保留换行。
+//
+// 请求体是 protobuf 风格的 JSON：
+//   [ [ [html], sourceLanguage, targetLanguage ], "te" ]
+// 返回：
+//   [ [translatedHtml], [detectedLanguage] ]
+const ENDPOINT = 'https://translate-pa.googleapis.com/v1/translateHtml';
 
-// translate_a/single 的公共参数（含词典、音标、例句）
-const SINGLE_QUERY =
-    'dt=at&dt=bd&dt=ex&dt=ld&dt=md&dt=qca&dt=rw&dt=rm&dt=ss&dt=t' +
-    '&hl=zh-CN&ie=UTF-8&oe=UTF-8&otf=1&ssel=0&tsel=0&kc=7';
+// Google 翻译页面脚本里内置的 key，页面加载时也会从脚本里现抓同名 key。
+// 这里放一份作为兜底，省掉一次额外请求。
+const FALLBACK_KEY = 'AIzaSyATBXajvzQLTDHEQbcpq0Ihe0vWDHmO520';
 
-// 超过这个长度就走 POST，避免 URL 过长被拒
-const POST_THRESHOLD = 600;
+// 一次请求的原文上限（字符），超过就分批，避免单次 body 过大
+const REQUEST_LIMIT = 4000;
 
-function normalize_url(custom_url) {
-    let url = custom_url;
-    if (url === undefined || url === '' || url === null) {
-        url = 'https://translate.google.com';
-    }
-    if (!url.startsWith('http')) {
-        url = 'https://' + url;
-    }
-    while (url.endsWith('/')) {
-        url = url.slice(0, -1);
-    }
-    return url;
+// 一次请求最多带几段。段数多了 Google 容易把 <a> 标记错配，导致译文与原文对不上
+const SEGMENT_LIMIT = 10;
+
+const htmlEscape = (text) =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const htmlUnescape = (text) =>
+    text
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&');
+
+function build_body(html, from, to) {
+    return JSON.stringify([[[html], from, to], 'te']);
 }
 
-function check_response(res) {
-    // 被限流时谷歌会 302 到 sorry 页，tauri 的 http 会跟随重定向，最终拿到 200 的 HTML
-    if (typeof res.data === 'string' && res.data.includes('google.com/sorry')) {
-        const e = new Error('Google rate limited (sorry page)');
-        e.status = 429;
-        throw e;
+// 把若干段文本拼成一个 <pre>，多段时用 <a i=N> 包住，返回结果可以按 N 拆回
+function pack(texts) {
+    if (texts.length === 1) {
+        return `<pre>${htmlEscape(texts[0])}</pre>`;
     }
-    if (!res.ok) {
-        const e = new Error(`Http Request Error\nHttp Status: ${res.status}\n${JSON.stringify(res.data)}`);
-        e.status = res.status;
-        throw e;
-    }
-    if (!Array.isArray(res.data)) {
-        throw new Error(`Unexpected response: ${JSON.stringify(res.data).slice(0, 200)}`);
-    }
-    return res.data;
+    return `<pre>${texts.map((text, index) => `<a i=${index}>${htmlEscape(text)}</a>`).join('')}</pre>`;
 }
 
-async function request_single(text, from, to, base_url) {
-    const use_post = text.length > POST_THRESHOLD;
-    const query_url =
-        `${base_url}/translate_a/single?${SINGLE_QUERY}&client=${CLIENT}` +
-        `&sl=${encodeURIComponent(from)}&tl=${encodeURIComponent(to)}`;
-
-    return await schedule(async () => {
-        const res = use_post
-            ? await fetch(query_url, {
-                  method: 'POST',
-                  headers: { 'content-type': 'application/x-www-form-urlencoded' },
-                  body: Body.text(`q=${encodeURIComponent(text)}`),
-              })
-            : await fetch(`${query_url}&q=${encodeURIComponent(text)}`, {
-                  method: 'GET',
-                  headers: { 'content-type': 'application/json' },
-              });
-        return check_response(res);
-    });
+// 从 <pre> 里按 <a i=N> 拆回各段，并检查 index 是否严格是 0..n-1
+// （Google 遇到重复句、相似句时会合并或错配 <a> 标记，这时必须退回整段翻译）
+function unpack(html, expected) {
+    const inner = html.replace(/^<pre[^>]*>/, '').replace(/<\/pre>$/, '');
+    const matches = [...inner.matchAll(/<a i=(\d+)>([\s\S]*?)<\/a>/g)];
+    if (matches.length === 0) {
+        return { ok: expected === 1, texts: [htmlUnescape(inner.replace(/<[^>]+>/g, ''))] };
+    }
+    const indexed = new Map();
+    for (const match of matches) {
+        const index = parseInt(match[1], 10);
+        const text = htmlUnescape(match[2].replace(/<[^>]+>/g, ''));
+        // 同一 index 可能出现多次（Google 会把一句话拆开再合）
+        indexed.set(index, (indexed.get(index) ?? '') + text);
+    }
+    const keys = [...indexed.keys()].sort((a, b) => a - b);
+    const sequential = keys.length === expected && keys.every((key, i) => key === i);
+    return {
+        ok: sequential,
+        texts: keys.map((key) => indexed.get(key)),
+    };
 }
 
-// 一段话被切成多句时，谷歌会按句子拆开返回，每项 [译文, 原文, ...]
-function parse_sentences(result) {
-    const sentences = [];
-    if (result && Array.isArray(result[0])) {
-        for (const r of result[0]) {
-            if (Array.isArray(r) && typeof r[0] === 'string') {
-                sentences.push({ target: r[0], source: typeof r[1] === 'string' ? r[1] : null });
-            }
+async function request_html(html, from, to) {
+    const body = build_body(html, from, to);
+    const res = await withRetry(
+        () =>
+            schedule(async () => {
+                const r = await fetch(ENDPOINT, {
+                    method: 'POST',
+                    headers: {
+                        'content-type': 'application/json+protobuf',
+                        'X-goog-api-key': FALLBACK_KEY,
+                    },
+                    body: {
+                        type: 'Text',
+                        payload: body,
+                    },
+                });
+                if (!r.ok) {
+                    const e = new Error(`Http Request Error\nHttp Status: ${r.status}\n${JSON.stringify(r.data)}`);
+                    e.status = r.status;
+                    throw e;
+                }
+                return r.data;
+            }),
+        { retries: 1, baseDelay: 800 }
+    );
+
+    let data = res;
+    if (typeof data === 'string') {
+        try {
+            data = JSON.parse(data);
+        } catch {
+            throw new Error(`Unexpected response: ${data.slice(0, 120)}`);
         }
     }
-    return sentences;
+    if (!Array.isArray(data) || !Array.isArray(data[0]) || typeof data[0][0] !== 'string') {
+        throw new Error(`Unexpected response: ${JSON.stringify(data).slice(0, 200)}`);
+    }
+    return data[0][0];
 }
 
-function parse_dictionary(result) {
-    const target = { pronunciations: [], explanations: [], associations: [], sentence: [] };
-    // 发音
-    if (result[0] && result[0][1] && result[0][1][3]) {
-        target.pronunciations.push({ symbol: result[0][1][3], voice: '' });
-    }
-    // 释义
-    for (const item of result[1]) {
-        target.explanations.push({
-            trait: item[0],
-            explains: (item[2] ?? []).map((x) => x[0]),
-        });
-    }
-    // 例句
-    if (result[13]) {
-        for (const item of result[13][0]) {
-            target.sentence.push({ source: item[0] });
-        }
-    }
-    return target;
-}
-
-export async function translate(text, from, to, options = {}) {
-    const base_url = normalize_url((options.config ?? {}).custom_url);
-
-    const result = await withRetry(() => request_single(text, from, to, base_url), { retries: 1 });
-
-    // 词典模式：单词查询时谷歌会额外给释义
-    if (result[1]) {
-        return parse_dictionary(result);
-    }
-
-    const sentences = parse_sentences(result);
-    if (sentences.length === 0) {
-        return '';
-    }
-    return sentences
-        .map((s) => s.target)
-        .join('')
-        .trim();
-}
-
-// 逐句翻译，返回和传入 texts 一一对应的译文数组。
-// 用的是 translate_a/t（浏览器词典接口），支持一次带多个 q，不会像 single 那样被拆碎。
-const MULTI_Q_ENCODED_BUDGET = 1400;
-
-export async function translateSegments(texts, from, to, options = {}) {
-    const base_url = normalize_url((options.config ?? {}).custom_url);
+// 单段翻译：按字符和段数预算切块；块内若 Google 没能逐段对齐，就二分重试
+async function translate_texts(texts, from, to) {
     const out = [];
 
-    let batch = [];
-    let encoded_length = 0;
-
-    const flush = async () => {
-        if (batch.length === 0) {
+    const run_bucket = async (bucket) => {
+        const html = await request_html(pack(bucket), from, to);
+        const { ok, texts: pieces } = unpack(html, bucket.length);
+        if (ok && pieces.length === bucket.length) {
+            out.push(...pieces);
             return;
         }
-        const qs = batch.map((t) => `q=${encodeURIComponent(t)}`).join('&');
-        const url = `${base_url}/translate_a/t?client=${CLIENT}&sl=${encodeURIComponent(from)}&tl=${encodeURIComponent(
-            to
-        )}&${qs}`;
-        const res = await withRetry(
-            () =>
-                schedule(async () => {
-                    const r = await fetch(url, {
-                        method: 'GET',
-                        headers: { 'content-type': 'application/json' },
-                    });
-                    return check_response(r);
-                }),
-            { retries: 2 }
-        );
-        // sl=auto 时每项是 [译文, 检测语言]；sl 固定时每项直接是译文字符串
-        for (const item of res) {
-            if (Array.isArray(item)) {
-                out.push(typeof item[0] === 'string' ? item[0] : '');
-            } else {
-                out.push(typeof item === 'string' ? item : '');
-            }
+        if (bucket.length === 1) {
+            // 单句也拿不到对齐标记：就把整段结果当作译文
+            out.push(pieces.join(''));
+            return;
         }
-        batch = [];
-        encoded_length = 0;
+        // 无法对齐就切半再试，保证返回顺序与原文一一对应
+        const mid = Math.floor(bucket.length / 2);
+        await run_bucket(bucket.slice(0, mid));
+        await run_bucket(bucket.slice(mid));
     };
 
+    let bucket = [];
+    let size = 0;
+    const flush = async () => {
+        if (bucket.length === 0) {
+            return;
+        }
+        const pending = bucket;
+        bucket = [];
+        size = 0;
+        await run_bucket(pending);
+    };
     for (const text of texts) {
-        const cost = encodeURIComponent(text).length + 3;
-        if (batch.length > 0 && encoded_length + cost > MULTI_Q_ENCODED_BUDGET) {
+        if (bucket.length >= SEGMENT_LIMIT || (bucket.length > 0 && size + text.length > REQUEST_LIMIT)) {
             await flush();
         }
-        batch.push(text);
-        encoded_length += cost;
+        bucket.push(text);
+        size += text.length;
     }
     await flush();
-
-    if (out.length !== texts.length) {
-        throw new Error(`Segment count mismatch: sent ${texts.length}, got ${out.length}`);
-    }
-    return out.map((t) => t.trim());
+    return out;
 }
 
-export const batchLimit = 3000;
+export async function translate(text, from, to) {
+    const [translated] = await translate_texts([text], from, to);
+    return translated.trim();
+}
+
+// 逐句翻译：和传入的 texts 一一对应返回，供原文/译文对齐高亮使用
+export async function translateSegments(texts, from, to) {
+    const result = await translate_texts(texts, from, to);
+    return result.map((text) => text.trim());
+}
+
+export const batchLimit = 4000;
 export const batchMaxSegments = 120;
 
 export * from './Config';
