@@ -12,12 +12,14 @@ import { useTranslation } from 'react-i18next';
 import { HiTranslate } from 'react-icons/hi';
 import { LuDelete } from 'react-icons/lu';
 import { invoke } from '@tauri-apps/api';
-import { atom, useAtom } from 'jotai';
+import { atom, useAtom, useAtomValue } from 'jotai';
 import { getServiceName, getServiceSouceType, ServiceSourceType } from '../../../../utils/service_instance';
 import { useConfig, useSyncAtom, useVoice, useToastStyle } from '../../../../hooks';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as recognizeServices from '../../../../services/recognize';
 import * as builtinTtsServices from '../../../../services/tts';
+import HighlightTextarea from '../HighlightTextarea';
+import { alignmentMapAtom, indicesFromSourceRanges, isSameSelection, selectionAtom } from '../../alignment';
 import detect from '../../../../utils/lang_detect';
 import { store } from '../../../../utils/store';
 import { info } from 'tauri-plugin-log-api';
@@ -48,6 +50,8 @@ export default function SourceArea(props) {
     const { t } = useTranslation();
     const textAreaRef = useRef();
     const speak = useVoice();
+    const alignmentMap = useAtomValue(alignmentMapAtom);
+    const [selection, setSelection] = useAtom(selectionAtom);
 
     const handleNewText = async (text) => {
         text = text.trim();
@@ -59,6 +63,8 @@ export default function SourceArea(props) {
         }
         // 清空检测语言
         setDetectLanguage('');
+        // 新内容进来，上一次的选区高亮已经对不上了，清掉
+        setSelection((old) => (old.origin === null ? old : { origin: null, sourceRanges: [] }));
         if (text === '[INPUT_TRANSLATE]') {
             setWindowType('[INPUT_TRANSLATE]');
             appWindow.show();
@@ -305,6 +311,62 @@ export default function SourceArea(props) {
         setDetectLanguage(await detect(text));
     };
 
+    // ---- 选区互照 ----
+    // 只有在某个服务做了逐句翻译时才有对齐信息；随便挑一路能用的即可，
+    // 因为各服务算出的原文分句是同一套坐标。
+    const alignmentSegments = (() => {
+        const currentSource = sourceText.trim();
+        for (const key of Object.keys(alignmentMap)) {
+            const entry = alignmentMap[key];
+            if (!entry || !Array.isArray(entry.segments) || entry.segments.length === 0) {
+                continue;
+            }
+            // 原文改过了，旧的对齐信息就不能再用
+            if (entry.source !== undefined && entry.source !== currentSource) {
+                continue;
+            }
+            return entry.segments;
+        }
+        return null;
+    })();
+
+    // 发起方不是原文框（是在某个译文框里选中的）→ 把对应的原文句子标出来
+    let sourceRanges = [];
+    if (selection.origin !== null && selection.origin !== 'source') {
+        sourceRanges = selection.sourceRanges;
+    }
+
+    const handleSourceSelect = (e) => {
+        if (!alignmentSegments) {
+            return;
+        }
+        const { selectionStart, selectionEnd } = e.target;
+        if (selectionStart === selectionEnd) {
+            if (selection.origin === 'source') {
+                setSelection({ origin: null, sourceRanges: [] });
+            }
+            return;
+        }
+        const indices = indicesFromSourceRanges(alignmentSegments, [{ start: selectionStart, end: selectionEnd }]);
+        if (indices.length === 0) {
+            return;
+        }
+        const ranges = indices.map((i) => ({
+            start: alignmentSegments[i].srcStart,
+            end: alignmentSegments[i].srcEnd,
+        }));
+        if (selection.origin === 'source' && isSameSelection(selection.sourceRanges, ranges)) {
+            return;
+        }
+        setSelection({ origin: 'source', sourceRanges: ranges });
+    };
+
+    const handleSourceBlur = () => {
+        if (selection.origin === 'source') {
+            setSelection({ origin: null, sourceRanges: [] });
+        }
+    };
+
     let sourceTextChangeTimer = null;
     const changeSourceText = async (text) => {
         setDetectLanguage('');
@@ -319,14 +381,17 @@ export default function SourceArea(props) {
                 });
             }, 1000);
         }
-    }
+    };
 
     const transformVarName = function (str) {
         let str2 = str;
 
         // snake_case to SNAKE_CASE
         if (/_[a-z]/.test(str2)) {
-            str2 = str2.split('_').map(it => it.toLocaleUpperCase()).join('_');
+            str2 = str2
+                .split('_')
+                .map((it) => it.toLocaleUpperCase())
+                .join('_');
         }
         if (str2 !== str) {
             return str2;
@@ -334,7 +399,10 @@ export default function SourceArea(props) {
 
         // SNAKE_CASE to kebab-case
         if (/^[A-Z]+(_[A-Z]+)*$/.test(str2)) {
-            str2 = str2.split('_').map(it => it.toLocaleLowerCase()).join('-');
+            str2 = str2
+                .split('_')
+                .map((it) => it.toLocaleLowerCase())
+                .join('-');
         }
         if (str2 !== str) {
             return str2;
@@ -342,7 +410,10 @@ export default function SourceArea(props) {
 
         // kebab-case to dot.notation
         if (/-/.test(str2)) {
-            str2 = str2.split('-').map(it => it.toLocaleLowerCase()).join('.');
+            str2 = str2
+                .split('-')
+                .map((it) => it.toLocaleLowerCase())
+                .join('.');
         }
         if (str2 !== str) {
             return str2;
@@ -390,9 +461,9 @@ export default function SourceArea(props) {
         }
 
         return str2;
-    }
+    };
     useEffect(() => {
-        textAreaRef.current.addEventListener("keydown", async (event) => {
+        textAreaRef.current.addEventListener('keydown', async (event) => {
             if (event.altKey && event.shiftKey && event.code === 'KeyU') {
                 const originText = textAreaRef.current.value;
                 const selectionStart = textAreaRef.current.selectionStart;
@@ -400,7 +471,8 @@ export default function SourceArea(props) {
                 const selectionText = originText.substring(selectionStart, selectionEnd);
 
                 const convertedText = transformVarName(selectionText);
-                const targetText = originText.substring(0, selectionStart) + convertedText + originText.substring(selectionEnd);
+                const targetText =
+                    originText.substring(0, selectionStart) + convertedText + originText.substring(selectionEnd);
 
                 await changeSourceText(targetText);
                 textAreaRef.current.selectionStart = selectionStart;
@@ -408,7 +480,6 @@ export default function SourceArea(props) {
             }
         });
     }, [textAreaRef]);
-
 
     return (
         <div className={hideSource && windowType !== '[INPUT_TRANSLATE]' && 'hidden'}>
@@ -418,13 +489,17 @@ export default function SourceArea(props) {
             >
                 <Toaster />
                 <CardBody className='bg-content1 p-[12px] pb-0 max-h-[40vh] overflow-y-auto'>
-                    <textarea
+                    <HighlightTextarea
                         autoFocus
                         rows={2}
                         ref={textAreaRef}
-                        className={`text-[${appFontSize}px] bg-content1 min-h-[50px] w-full resize-none outline-none`}
+                        className='bg-transparent min-h-[50px] w-full resize-none outline-none'
+                        fontSize={appFontSize}
                         value={sourceText}
+                        ranges={sourceRanges}
                         onKeyDown={keyDown}
+                        onSelect={handleSourceSelect}
+                        onBlur={handleSourceBlur}
                         onChange={(e) => {
                             const v = e.target.value;
                             changeSourceText(v);

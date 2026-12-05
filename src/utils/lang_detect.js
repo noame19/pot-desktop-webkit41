@@ -27,7 +27,7 @@ async function baidu_detect(text) {
         nob: 'nb_no',
         nno: 'nn_no',
         per: 'fa',
-        ukr: 'uk'
+        ukr: 'uk',
     };
     let res = await fetch('https://fanyi.baidu.com/langdetect', {
         method: 'POST',
@@ -49,7 +49,6 @@ async function baidu_detect(text) {
 // 腾讯只支持这么多语言
 // https://cloud.tencent.com/document/product/551/15619
 async function tencent_detect(text) {
-
     const lang_map = {
         zh: 'zh_cn',
         en: 'en',
@@ -111,7 +110,7 @@ async function google_detect(text) {
         km: 'km',
         fa: 'fa',
         no: 'nb_no',
-        uk: 'uk'
+        uk: 'uk',
     };
     let res = await fetch(
         `https://translate.google.com/translate_a/single?dt=at&dt=bd&dt=ex&dt=ld&dt=md&dt=qca&dt=rw&dt=rm&dt=ss&dt=t`,
@@ -168,7 +167,7 @@ async function niutrans_detect(text) {
         nb: 'nb_no',
         nn: 'nn_no',
         fa: 'fa',
-        uk: 'uk'
+        uk: 'uk',
     };
     let res = await fetch('https://test.niutrans.com/NiuTransServer/language', {
         method: 'GET',
@@ -176,7 +175,7 @@ async function niutrans_detect(text) {
         query: {
             src_text: text,
             source: 'text',
-            time: new String(new Date().getTime()),
+            time: `${Date.now()}`,
         },
     });
     if (res.ok) {
@@ -209,7 +208,7 @@ async function yandex_detect(text) {
         hi: 'hi',
         no: 'nb_no',
         fa: 'fa',
-        uk: 'uk'
+        uk: 'uk',
     };
 
     let res = await fetch('https://translate.yandex.net/api/v1/tr.json/detect', {
@@ -255,7 +254,7 @@ async function bing_detect(text) {
         km: 'km',
         nb: 'nb_no',
         fa: 'fa',
-        uk: 'uk'
+        uk: 'uk',
     };
     const token_url = 'https://edge.microsoft.com/translate/auth';
 
@@ -310,7 +309,14 @@ async function local_detect(text) {
     return await invoke('lang_detect', { text: text });
 }
 
-export default async function detect(text) {
+// 语言检测本身也会打一次网络接口，同一段文本短时间内没必要反复问。
+// 这里给 detect() 加一层内存缓存 + 并发去重，减少无意义的请求量。
+const detectCache = new Map();
+const DETECT_CACHE_TTL = 10 * 60 * 1000;
+const DETECT_CACHE_MAX = 128;
+const detectInflight = new Map();
+
+async function detect_uncached(text) {
     let langDetectEngine = (await store.get('translate_detect_engine')) ?? 'baidu';
 
     switch (langDetectEngine) {
@@ -331,4 +337,32 @@ export default async function detect(text) {
         default:
             return await local_detect(text);
     }
+}
+
+export default async function detect(text) {
+    if (typeof text !== 'string' || text.trim() === '') {
+        return 'en';
+    }
+    const key = text.trim();
+    const hit = detectCache.get(key);
+    if (hit && Date.now() - hit.time < DETECT_CACHE_TTL) {
+        return hit.lang;
+    }
+    if (detectInflight.has(key)) {
+        return await detectInflight.get(key);
+    }
+    const task = (async () => {
+        try {
+            const lang = await detect_uncached(text);
+            detectCache.set(key, { lang, time: Date.now() });
+            while (detectCache.size > DETECT_CACHE_MAX) {
+                detectCache.delete(detectCache.keys().next().value);
+            }
+            return lang;
+        } finally {
+            detectInflight.delete(key);
+        }
+    })();
+    detectInflight.set(key, task);
+    return await task;
 }

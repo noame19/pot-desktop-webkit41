@@ -14,11 +14,21 @@ import { PluginConfig } from '../../PluginConfig';
 export default function ConfigModal(props) {
     const { serviceInstanceKey, pluginList, isOpen, onOpenChange, updateServiceInstanceList } = props;
 
-    const serviceSourceType = getServiceSouceType(serviceInstanceKey);
-    const pluginServiceFlag = whetherPluginService(serviceInstanceKey);
-    const serviceName = getServiceName(serviceInstanceKey);
     const { t } = useTranslation();
-    const ConfigComponent = pluginServiceFlag ? PluginConfig : builtinServices[serviceName].Config;
+
+    // serviceInstanceKey 可能为空（还没选中任何服务），此时不能往下走，
+    // 否则 getServiceSouceType(null) 会抛 TypeError，把整个设置页一起带崩（只剩标题栏）。
+    const hasService = typeof serviceInstanceKey === 'string' && serviceInstanceKey !== '';
+    const serviceSourceType = hasService ? getServiceSouceType(serviceInstanceKey) : null;
+    const pluginServiceFlag = hasService ? whetherPluginService(serviceInstanceKey) : false;
+    const serviceName = hasService ? getServiceName(serviceInstanceKey) : null;
+    const builtinService = hasService && !pluginServiceFlag ? builtinServices[serviceName] : undefined;
+
+    if (!hasService || (!pluginServiceFlag && !builtinService)) {
+        return <></>;
+    }
+
+    const ConfigComponent = pluginServiceFlag ? PluginConfig : builtinService.Config;
 
     return pluginServiceFlag && !(serviceName in pluginList) ? (
         <></>
@@ -35,7 +45,7 @@ export default function ConfigModal(props) {
                             {serviceSourceType === ServiceSourceType.BUILDIN && (
                                 <>
                                     <img
-                                        src={builtinServices[serviceName].info.icon}
+                                        src={builtinService.info.icon}
                                         className='h-[24px] w-[24px] my-auto'
                                         draggable={false}
                                     />

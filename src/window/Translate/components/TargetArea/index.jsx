@@ -14,7 +14,7 @@ import {
 import { BiCollapseVertical, BiExpandVertical } from 'react-icons/bi';
 import { BaseDirectory, readTextFile } from '@tauri-apps/api/fs';
 import { sendNotification } from '@tauri-apps/api/notification';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { writeText } from '@tauri-apps/api/clipboard';
 import PulseLoader from 'react-spinners/PulseLoader';
 import { TbTransformFilled } from 'react-icons/tb';
@@ -27,6 +27,7 @@ import Database from 'tauri-plugin-sql-api';
 import { GiCycle } from 'react-icons/gi';
 import { useTheme } from 'next-themes';
 import { useAtomValue } from 'jotai';
+import { useSetAtom } from 'jotai';
 import { nanoid } from 'nanoid';
 import { useSpring, animated } from '@react-spring/web';
 import useMeasure from 'react-use-measure';
@@ -38,6 +39,16 @@ import { sourceTextAtom, detectLanguageAtom } from '../SourceArea';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as builtinServices from '../../../../services/translate';
 import * as builtinTtsServices from '../../../../services/tts';
+import { buildAlignedText, planSegments } from '../../../../utils/segment';
+import {
+    alignmentMapAtom,
+    indicesFromSourceRanges,
+    segmentIndicesInRange,
+    selectionAtom,
+    sourceRangesOf,
+    targetRangesFromSourceRanges,
+} from '../../alignment';
+import HighlightTextarea from '../HighlightTextarea';
 
 import { info, error as logError, warn } from 'tauri-plugin-log-api';
 import {
@@ -79,6 +90,10 @@ export default function TargetArea(props) {
     const [clipboardMonitor] = useConfig('clipboard_monitor', false);
 
     const detectLanguage = useAtomValue(detectLanguageAtom);
+    const alignmentMap = useAtomValue(alignmentMapAtom);
+    const setAlignmentMap = useSetAtom(alignmentMapAtom);
+    const selection = useAtomValue(selectionAtom);
+    const setSelection = useSetAtom(selectionAtom);
     const [ttsPluginInfo, setTtsPluginInfo] = useState();
     const { t } = useTranslation();
     const textAreaRef = useRef();
@@ -159,6 +174,17 @@ export default function TargetArea(props) {
             }
         };
     }
+
+    // 上一次的翻译结果：同一段文本、同一语言组合不重复打接口（比如窗口重复唤起）
+    const translationCache = useRef(new Map());
+    const cacheResult = (key, value) => {
+        const cache = translationCache.current;
+        cache.delete(key);
+        cache.set(key, value);
+        while (cache.size > 20) {
+            cache.delete(cache.keys().next().value);
+        }
+    };
 
     const translate = async () => {
         let id = nanoid();
@@ -241,7 +267,8 @@ export default function TargetArea(props) {
                 setError('Language not supported');
             }
         } else {
-            const LanguageEnum = builtinServices[translateServiceName].Language;
+            const service = builtinServices[translateServiceName];
+            const LanguageEnum = service.Language;
             if (sourceLanguage in LanguageEnum && targetLanguage in LanguageEnum) {
                 let newTargetLanguage = targetLanguage;
                 if (sourceLanguage === 'auto' && targetLanguage === detectLanguage) {
@@ -251,65 +278,118 @@ export default function TargetArea(props) {
                 setHide(true);
                 const instanceConfig = serviceInstanceConfigMap[currentTranslateServiceInstanceKey];
                 const setHideOnce = invokeOnce(setHide);
-                builtinServices[translateServiceName]
-                    .translate(sourceText.trim(), LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
-                        config: instanceConfig,
-                        detect: detectLanguage,
-                        setResult: (v) => {
-                            if (translateID[index] !== id) return;
-                            setResult(v);
-                            setHideOnce(false);
-                        },
-                    })
-                    .then(
-                        (v) => {
-                            info(`[${currentTranslateServiceInstanceKey}]resolve:` + v);
-                            if (translateID[index] !== id) return;
-                            setResult(typeof v === 'string' ? v.trim() : v);
-                            setIsLoading(false);
-                            if (v !== '') {
+
+                // 能逐句翻就逐句翻，这样才知道每一句译文对应哪一句原文
+                const trimmedSource = sourceText.trim();
+                const cacheKey = `${translateServiceName}|${LanguageEnum[sourceLanguage]}|${LanguageEnum[newTargetLanguage]}|${trimmedSource}`;
+                let plan = planSegments(service, trimmedSource);
+                const cached = translationCache.current.get(cacheKey);
+                let task;
+                if (cached) {
+                    // 同一段文本 + 同一语言组合，直接复用上次结果，不重复打接口
+                    plan = cached.plan;
+                    task = Promise.resolve(cached);
+                } else if (plan) {
+                    const plain = () =>
+                        service
+                            .translate(trimmedSource, LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
+                                config: instanceConfig,
+                                detect: detectLanguage,
+                            })
+                            .then((v) => ({ text: typeof v === 'string' ? v.trim() : v, plan: null, segments: null }));
+                    task = service
+                        .translateSegments(plan.texts, LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
+                            config: instanceConfig,
+                            detect: detectLanguage,
+                        })
+                        .then((parts) => {
+                            const aligned = buildAlignedText(plan, parts);
+                            if (aligned === null) {
+                                throw new Error('Segment count mismatch');
+                            }
+                            const value = {
+                                text: aligned.text,
+                                plan,
+                                segments: aligned.segments,
+                                source: trimmedSource,
+                            };
+                            cacheResult(cacheKey, value);
+                            return value;
+                        })
+                        // 逐句通道不可用（接口拒绝、句数对不上等）→ 退回整段翻译，至少能出结果
+                        .catch((e) => {
+                            info(`[${currentTranslateServiceInstanceKey}]segments failed, fallback: ${e}`);
+                            return plain();
+                        });
+                } else {
+                    task = service
+                        .translate(trimmedSource, LanguageEnum[sourceLanguage], LanguageEnum[newTargetLanguage], {
+                            config: instanceConfig,
+                            detect: detectLanguage,
+                            // 流式输出的服务（openai / ollama / chatglm …）会边翻边回写
+                            setResult: (v) => {
+                                if (translateID[index] !== id) return;
+                                setResult(v);
                                 setHideOnce(false);
-                            }
-                            if (!historyDisable) {
-                                addToHistory(
-                                    sourceText.trim(),
-                                    detectLanguage,
-                                    newTargetLanguage,
-                                    translateServiceName,
-                                    typeof v === 'string' ? v.trim() : v
-                                );
-                            }
-                            if (index === 0 && !clipboardMonitor) {
-                                switch (autoCopy) {
-                                    case 'target':
-                                        writeText(v).then(() => {
-                                            if (hideWindow) {
-                                                sendNotification({ title: t('common.write_clipboard'), body: v });
-                                            }
-                                        });
-                                        break;
-                                    case 'source_target':
-                                        writeText(sourceText.trim() + '\n\n' + v).then(() => {
-                                            if (hideWindow) {
-                                                sendNotification({
-                                                    title: t('common.write_clipboard'),
-                                                    body: sourceText.trim() + '\n\n' + v,
-                                                });
-                                            }
-                                        });
-                                        break;
-                                    default:
-                                        break;
-                                }
-                            }
-                        },
-                        (e) => {
-                            info(`[${currentTranslateServiceInstanceKey}]reject:` + e);
-                            if (translateID[index] !== id) return;
-                            setError(e.toString());
-                            setIsLoading(false);
+                            },
+                        })
+                        .then((v) => ({ text: typeof v === 'string' ? v.trim() : v, plan: null, segments: null }));
+                }
+
+                task.then(
+                    (value) => {
+                        const v = value.text;
+                        info(`[${currentTranslateServiceInstanceKey}]resolve:` + v);
+                        if (translateID[index] !== id) return;
+                        setResult(v);
+                        setIsLoading(false);
+                        if (v !== '') {
+                            setHideOnce(false);
                         }
-                    );
+                        // 记录这一路的对齐信息，供选区互照用
+                        setAlignmentMap((old) => {
+                            const next = { ...old };
+                            if (value.segments) {
+                                next[index] = { text: v, segments: value.segments, source: trimmedSource };
+                            } else {
+                                delete next[index];
+                            }
+                            return next;
+                        });
+                        if (!historyDisable) {
+                            addToHistory(sourceText.trim(), detectLanguage, newTargetLanguage, translateServiceName, v);
+                        }
+                        if (index === 0 && !clipboardMonitor) {
+                            switch (autoCopy) {
+                                case 'target':
+                                    writeText(v).then(() => {
+                                        if (hideWindow) {
+                                            sendNotification({ title: t('common.write_clipboard'), body: v });
+                                        }
+                                    });
+                                    break;
+                                case 'source_target':
+                                    writeText(sourceText.trim() + '\n\n' + v).then(() => {
+                                        if (hideWindow) {
+                                            sendNotification({
+                                                title: t('common.write_clipboard'),
+                                                body: sourceText.trim() + '\n\n' + v,
+                                            });
+                                        }
+                                    });
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                    },
+                    (e) => {
+                        info(`[${currentTranslateServiceInstanceKey}]reject:` + e);
+                        if (translateID[index] !== id) return;
+                        setError(e.toString());
+                        setIsLoading(false);
+                    }
+                );
             } else {
                 setError('Language not supported');
             }
@@ -323,8 +403,58 @@ export default function TargetArea(props) {
             if (result !== '') {
                 textAreaRef.current.style.height = textAreaRef.current.scrollHeight + 'px';
             }
+            // 底层负责画高亮，高度必须跟着上层走
+            const parent = textAreaRef.current.parentElement;
+            if (parent) {
+                parent.style.height = textAreaRef.current.style.height;
+            }
         }
     }, [result]);
+
+    // ---- 选区互照 ----
+    // 本框自己算出的对齐信息（没做逐句翻译、或者原文已经换了就当作没有）
+    const ownAlignment = (() => {
+        const entry = alignmentMap[index];
+        if (!entry || !Array.isArray(entry.segments) || entry.segments.length === 0) {
+            return null;
+        }
+        if (entry.source !== sourceText.trim()) {
+            return null;
+        }
+        return entry;
+    })();
+
+    // 本框要画的高亮：只有当发起方是别人（原文框或另一个服务的框）时才画
+    let thisTargetRanges = [];
+    if (selection.origin !== null && selection.origin !== index && ownAlignment) {
+        thisTargetRanges = targetRangesFromSourceRanges(ownAlignment.segments, selection.sourceRanges);
+    }
+
+    // 在本框选中文字 → 反推出对应哪几句原文 → 通知其他框
+    const handleTargetSelect = (e) => {
+        if (!ownAlignment) {
+            return;
+        }
+        const { selectionStart, selectionEnd } = e.target;
+        if (selectionStart === selectionEnd) {
+            if (selection.origin === index) {
+                setSelection({ origin: null, sourceRanges: [] });
+            }
+            return;
+        }
+        const indices = segmentIndicesInRange(ownAlignment.segments, selectionStart, selectionEnd, 'tgt');
+        if (indices.length === 0) {
+            return;
+        }
+        setSelection({ origin: index, sourceRanges: sourceRangesOf(ownAlignment.segments, indices) });
+    };
+
+    // 焦点离开本框、且本框是发起方，就清掉高亮
+    const handleTargetBlur = () => {
+        if (selection.origin === index) {
+            setSelection({ origin: null, sourceRanges: [] });
+        }
+    };
 
     // refresh tts config
     useEffect(() => {
@@ -511,11 +641,16 @@ export default function TargetArea(props) {
                     {/* result content */}
                     <CardBody className={`p-[12px] pb-0 ${hide && 'h-0 p-0'}`}>
                         {typeof result === 'string' ? (
-                            <textarea
+                            <HighlightTextarea
                                 ref={textAreaRef}
-                                className={`text-[${appFontSize}px] h-0 resize-none bg-transparent select-text outline-none`}
+                                rows={1}
                                 readOnly
+                                className='h-0 select-text outline-none'
+                                fontSize={appFontSize}
                                 value={result}
+                                ranges={thisTargetRanges}
+                                onSelect={handleTargetSelect}
+                                onBlur={handleTargetBlur}
                             />
                         ) : (
                             <div>
@@ -838,7 +973,7 @@ export default function TargetArea(props) {
                                                         config: pluginConfig,
                                                         utils,
                                                     }).then(
-                                                        (_) => {
+                                                        () => {
                                                             toast.success(t('translate.add_collection_success'), {
                                                                 style: toastStyle,
                                                             });
@@ -857,7 +992,7 @@ export default function TargetArea(props) {
                                                             config: instanceConfig,
                                                         })
                                                         .then(
-                                                            (_) => {
+                                                            () => {
                                                                 toast.success(t('translate.add_collection_success'), {
                                                                     style: toastStyle,
                                                                 });

@@ -1,5 +1,7 @@
 import { fetch, Body } from '@tauri-apps/api/http';
 
+import { schedule, withRetry } from '../../../utils/request';
+
 export async function translate(text, from, to, options = {}) {
     const { config } = options;
 
@@ -21,38 +23,99 @@ export async function translate(text, from, to, options = {}) {
 // 改用官方 Chrome 扩展 / iOS app 走的 oneshot 免鉴权端点。
 // 参考：https://github.com/OwO-Network/DeepLX（v1.2.0 起同样迁移到这里）
 async function translate_by_free(text, from, to) {
+    const [translated] = await translate_free_batch([text], from, to);
+    return translated;
+}
+
+// 免费通道一次可以带多段文本，返回按位置对应的译文数组
+async function translate_free_batch(texts, from, to) {
     const url = 'https://oneshot-free.www.deepl.com/v1/translate';
 
+    const total = texts.reduce((sum, t) => sum + t.length, 0);
     // 该端点匿名调用硬上限 1500 字符，超了直接 400
-    if (text.length > 1500) {
-        throw `Text too long: ${text.length} characters (free channel limit is 1500)`;
+    if (total > 1500) {
+        throw `Text too long: ${total} characters (free channel limit is 1500)`;
     }
 
     const body = {
-        text: [text],
+        text: texts,
         target_lang: normalize_target_lang(to),
     };
     if (from !== 'auto' && from !== '') {
         body['source_lang'] = normalize_source_lang(from);
     }
 
-    let res = await fetch(url, {
-        method: 'POST',
-        body: Body.json(body),
-        headers: { 'Content-Type': 'application/json' },
-    });
+    let res = await withRetry(
+        () =>
+            schedule(async () => {
+                const r = await fetch(url, {
+                    method: 'POST',
+                    body: Body.json(body),
+                    headers: { 'Content-Type': 'application/json' },
+                });
+                if (!r.ok) {
+                    const e = new Error(`Http Request Error\nHttp Status: ${r.status}\n${JSON.stringify(r.data)}`);
+                    e.status = r.status;
+                    throw e;
+                }
+                return r.data;
+            }),
+        { retries: 2 }
+    );
 
-    if (res.ok) {
-        let result = res.data;
-        if (result && result.translations && result.translations[0]) {
-            return result.translations[0].text.trim();
-        } else {
-            throw JSON.stringify(result);
-        }
-    } else {
-        throw `Http Request Error\nHttp Status: ${res.status}\n${JSON.stringify(res.data)}`;
+    const translations = res?.translations;
+    if (!Array.isArray(translations)) {
+        throw JSON.stringify(res);
     }
+    const out = translations.map((t) => (t?.text ?? '').trim());
+    if (out.length !== texts.length) {
+        throw `Segment count mismatch: sent ${texts.length}, got ${out.length}`;
+    }
+    return out;
 }
+
+// 逐句翻译，供原文/译文对齐高亮使用
+export async function translateSegments(texts, from, to, options = {}) {
+    const { config } = options;
+    const serviceType = config?.['type'] ?? 'free';
+
+    if (serviceType === 'api') {
+        return await translate_key_batch(texts, from, to, config.authKey);
+    }
+    if (serviceType === 'deeplx') {
+        // 自建 deeplx 接口只保证单段可用，逐段串行发，避免把自建服务打崩
+        const out = [];
+        for (const text of texts) {
+            out.push(await translate_by_deeplx(text, from, to, config.customUrl));
+        }
+        return out;
+    }
+
+    const out = [];
+    // 每批控制在 1500 字符以内
+    let batch = [];
+    let size = 0;
+    const flush = async () => {
+        if (batch.length === 0) {
+            return;
+        }
+        out.push(...(await translate_free_batch(batch, from, to)));
+        batch = [];
+        size = 0;
+    };
+    for (const text of texts) {
+        if (batch.length > 0 && size + text.length > 1200) {
+            await flush();
+        }
+        batch.push(text);
+        size += text.length;
+    }
+    await flush();
+    return out;
+}
+
+export const batchLimit = 1400;
+export const batchMaxSegments = 40;
 
 // oneshot 端点只认小写语言码，且对大小写错误不报错——会直接把原文返回。
 // 特例：中文必须写 zh-Hans / zh-Hant，葡语必须写 pt-PT / pt-BR。
@@ -99,12 +162,18 @@ async function translate_by_deeplx(text, from, to, url) {
 }
 
 async function translate_by_key(text, from, to, key) {
+    const [translated] = await translate_key_batch([text], from, to, key);
+    return translated;
+}
+
+// 官方 api 同样支持一次传多段，返回按位置对应
+async function translate_key_batch(texts, from, to, key) {
     const headers = {
         'Content-Type': 'application/json',
         Authorization: `DeepL-Auth-Key ${key}`,
     };
     let body = {
-        text: [text],
+        text: texts,
         target_lang: to,
     };
     if (from !== 'auto') {
@@ -118,26 +187,32 @@ async function translate_by_key(text, from, to, key) {
     } else {
         url = 'https://api.deepl.com/v2/translate';
     }
-    let res = await fetch(url, {
-        method: 'POST',
-        body: Body.json(body),
-        headers: headers,
-    });
+    let res = await withRetry(
+        () =>
+            schedule(async () => {
+                const r = await fetch(url, {
+                    method: 'POST',
+                    body: Body.json(body),
+                    headers: headers,
+                });
+                if (!r.ok) {
+                    const e = new Error(
+                        r.data?.error?.message ??
+                            `Http Request Error\nHttp Status: ${r.status}\n${JSON.stringify(r.data)}`
+                    );
+                    e.status = r.status;
+                    throw e;
+                }
+                return r.data;
+            }),
+        { retries: 2 }
+    );
 
-    if (res.ok) {
-        const result = res.data;
-        if ((result.translations, result.translations[0])) {
-            return result.translations[0].text.trim();
-        } else {
-            throw JSON.stringify(result);
-        }
-    } else {
-        if (res.data.error) {
-            throw `Status Code: ${res.status}\n${res.data.error.message}`;
-        } else {
-            throw `Http Request Error\nHttp Status: ${res.status}\n${JSON.stringify(res.data)}`;
-        }
+    const translations = res?.translations;
+    if (!Array.isArray(translations)) {
+        throw new Error(JSON.stringify(res));
     }
+    return translations.map((t) => (t?.text ?? '').trim());
 }
 
 export * from './Config';
