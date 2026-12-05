@@ -429,7 +429,15 @@
                     "title": "二维码识别"
                 }
             },
-            "tts": {},
+            "tts": {
+                "youdao": {
+                    "title": "有道"
+                },
+                "baidu": {
+                    "title": "百度",
+                    "spd": "语速"
+                }
+            },
             "collection": {
                 "anki": {
                     "title": "Anki",

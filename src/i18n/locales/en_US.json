@@ -429,7 +429,15 @@
                     "title": "QR Code"
                 }
             },
-            "tts": {},
+            "tts": {
+                "youdao": {
+                    "title": "Youdao"
+                },
+                "baidu": {
+                    "title": "Baidu",
+                    "spd": "Speed"
+                }
+            },
             "collection": {
                 "anki": {
                     "title": "Anki",

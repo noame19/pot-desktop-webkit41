@@ -426,7 +426,15 @@
                     "title": "QR Code"
                 }
             },
-            "tts": {},
+            "tts": {
+                "youdao": {
+                    "title": "有道"
+                },
+                "baidu": {
+                    "title": "百度",
+                    "spd": "語速"
+                }
+            },
             "collection": {
                 "anki": {
                     "title": "Anki",
