@@ -1,11 +1,11 @@
-import { INSTANCE_NAME_CONFIG_KEY } from '../../../../utils/service_instance';
+import { INSTANCE_NAME_CONFIG_KEY } from '../../../utils/service_instance';
 import { Button, Input } from '@nextui-org/react';
 import toast, { Toaster } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
-import React, { useState } from 'react';
+import { useState } from 'react';
 
-import { useConfig } from '../../../../hooks/useConfig';
-import { useToastStyle } from '../../../../hooks';
+import { useConfig } from '../../../hooks/useConfig';
+import { useToastStyle } from '../../../hooks';
 import { Language } from './index';
 import { tts } from './index';
 
