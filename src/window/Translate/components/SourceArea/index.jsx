@@ -330,10 +330,17 @@ export default function SourceArea(props) {
         return null;
     })();
 
+    // 对齐信息里的坐标是相对 sourceText.trim() 的，而输入框显示的是没裁剪的原文，
+    // 前面有多少空白就要整体平移多少，否则高亮会错位。
+    const sourceOffset = sourceText.length - sourceText.trimStart().length;
+
     // 发起方不是原文框（是在某个译文框里选中的）→ 把对应的原文句子标出来
     let sourceRanges = [];
     if (selection.origin !== null && selection.origin !== 'source') {
-        sourceRanges = selection.sourceRanges;
+        sourceRanges = selection.sourceRanges.map((range) => ({
+            start: range.start + sourceOffset,
+            end: range.end + sourceOffset,
+        }));
     }
 
     const handleSourceSelect = (e) => {
@@ -347,7 +354,10 @@ export default function SourceArea(props) {
             }
             return;
         }
-        const indices = indicesFromSourceRanges(alignmentSegments, [{ start: selectionStart, end: selectionEnd }]);
+        // 输入框里的偏移要减掉开头空白，才能和 trim 过的对齐坐标对上
+        const indices = indicesFromSourceRanges(alignmentSegments, [
+            { start: selectionStart - sourceOffset, end: selectionEnd - sourceOffset },
+        ]);
         if (indices.length === 0) {
             return;
         }
@@ -361,11 +371,8 @@ export default function SourceArea(props) {
         setSelection({ origin: 'source', sourceRanges: ranges });
     };
 
-    const handleSourceBlur = () => {
-        if (selection.origin === 'source') {
-            setSelection({ origin: null, sourceRanges: [] });
-        }
-    };
+    // 不用 onBlur 去清高亮：点一下别的框只是看看结果，
+    // 高亮突然消失反而碍事。取消选择或换一段原文时才清。
 
     let sourceTextChangeTimer = null;
     const changeSourceText = async (text) => {
@@ -499,7 +506,6 @@ export default function SourceArea(props) {
                         ranges={sourceRanges}
                         onKeyDown={keyDown}
                         onSelect={handleSourceSelect}
-                        onBlur={handleSourceBlur}
                         onChange={(e) => {
                             const v = e.target.value;
                             changeSourceText(v);

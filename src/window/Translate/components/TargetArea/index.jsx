@@ -443,13 +443,6 @@ export default function TargetArea(props) {
         setSelection({ origin: index, sourceRanges: sourceRangesOf(ownAlignment.segments, indices) });
     };
 
-    // 焦点离开本框、且本框是发起方，就清掉高亮
-    const handleTargetBlur = () => {
-        if (selection.origin === index) {
-            setSelection({ origin: null, sourceRanges: [] });
-        }
-    };
-
     // refresh tts config
     useEffect(() => {
         // An empty list is the normal case now that no built-in TTS service
@@ -644,7 +637,6 @@ export default function TargetArea(props) {
                                 value={result}
                                 ranges={thisTargetRanges}
                                 onSelect={handleTargetSelect}
-                                onBlur={handleTargetBlur}
                             />
                         ) : (
                             <div>
