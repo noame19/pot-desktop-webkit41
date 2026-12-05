@@ -3,9 +3,9 @@ import { fetch, Body } from '@tauri-apps/api/http';
 import { schedule, withRetry } from '../../../utils/request';
 
 export async function translate(text, from, to, options = {}) {
-    const { config } = options;
+    const config = options.config ?? {};
 
-    const serviceType = config['type'];
+    const serviceType = config['type'] ?? 'free';
     if (serviceType === 'free') {
         return translate_by_free(text, from, to);
     } else if (serviceType === 'api') {
@@ -76,7 +76,7 @@ async function translate_free_batch(texts, from, to) {
 
 // 逐句翻译，供原文/译文对齐高亮使用
 export async function translateSegments(texts, from, to, options = {}) {
-    const { config } = options;
+    const config = options.config ?? {};
     const serviceType = config?.['type'] ?? 'free';
 
     if (serviceType === 'api') {
