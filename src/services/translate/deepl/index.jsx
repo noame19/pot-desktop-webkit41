@@ -51,7 +51,15 @@ async function translate_free_batch(texts, from, to) {
                 const r = await fetch(url, {
                     method: 'POST',
                     body: Body.json(body),
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        // 这个端点会拦 HTTP/1.1 请求里"什么都接受"的 Accept 头，
+                        // 返回 429。Tauri 的 http 层走的是 HTTP/1.1 且默认发
+                        // `Accept: */*`，所以必须显式覆盖成一个具体类型。
+                        // 实测 HTTP/1.1 + `Accept: */*` → 429，
+                        // HTTP/1.1 + `Accept: application/json` → 200。
+                        Accept: 'application/json',
+                    },
                 });
                 if (!r.ok) {
                     const e = new Error(`Http Request Error\nHttp Status: ${r.status}\n${JSON.stringify(r.data)}`);
