@@ -79,12 +79,14 @@ done
 #   * OCR shells out to the `tesseract` binary;
 #   * selection is read through wl-paste, because the selection crate does not
 #     know about ext-data-control and returns an empty string on KWin Wayland;
-#   * TTS playback shells out to ffplay / pw-play / paplay, so the package must
-#     pull in at least one of them or the speak button stays silent.
+#   * TTS playback shells out to ffplay / pw-play / paplay. Deliberately not a
+#     hard Require: ffmpeg-free conflicts with the full ffmpeg from RPM Fusion,
+#     so pulling it in would abort the transaction on machines that already have
+#     a player. Every desktop with PipeWire has pw-play, and the app falls
+#     through ffplay -> pw-play -> paplay at runtime.
 deps[libayatana-appindicator-gtk3]=1
 deps[tesseract]=1
 deps[wl-clipboard]=1
-deps[ffmpeg-free]=1
 
 requires=$(printf '%s\n' "${!deps[@]}" | sort | tr '\n' ' ' | sed 's/ $//')
 echo "Requires: $requires"

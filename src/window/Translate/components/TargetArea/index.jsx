@@ -665,7 +665,11 @@ export default function TargetArea(props) {
                                                     <HiOutlineVolumeUp
                                                         className={`text-[${appFontSize}px] inline-block my-auto cursor-pointer`}
                                                         onClick={() => {
-                                                            speak(pronunciation['voice']);
+                                                            speak(pronunciation['voice']).catch((e) => {
+                                                                toast.error(e.toString(), {
+                                                                    style: toastStyle,
+                                                                });
+                                                            });
                                                         }}
                                                     />
                                                 )}

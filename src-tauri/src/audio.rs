@@ -12,6 +12,12 @@ use std::time::{Duration, Instant};
 /// 正在播放的播放器进程。再次调用 play_audio 或 stop_audio 时会先杀掉上一个。
 static PLAYER: Mutex<Option<Child>> = Mutex::new(None);
 
+/// 当前“有资格继续播”的那一轮编号。stop_audio 或新一轮播放会把它改掉，
+/// 旧的一轮看到编号变了就自己退出，不会把新一轮的播放器误杀或误清。
+static ACTIVE: AtomicU64 = AtomicU64::new(0);
+/// 每轮播放取一个唯一编号，从 1 开始（0 表示“没有任何一轮在播”）
+static EPOCH_SRC: AtomicU64 = AtomicU64::new(1);
+
 /// 临时文件序号，避免同名冲突
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -78,12 +84,27 @@ fn looks_like_audio(bytes: &[u8]) -> bool {
 
 /// 停掉当前正在播放的进程
 fn stop_current() {
-    if let Ok(mut guard) = PLAYER.lock() {
-        if let Some(mut child) = guard.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+    // 锁中毒也要拿到里面的 Child，不然进程就没人收了
+    let mut guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut child) = guard.take() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
+}
+
+/// 开启新的一轮播放：抢一个编号，并把正在响的那一段停掉。
+///
+/// 旧的一轮（还在 await 里）从 ACTIVE 读到编号变了，就会自己退出，
+/// 既不会继续播下一段，也不会把属于新一轮的播放器进程误清掉。
+fn begin_epoch() -> u64 {
+    let epoch = EPOCH_SRC.fetch_add(1, Ordering::Relaxed);
+    ACTIVE.store(epoch, Ordering::SeqCst);
+    stop_current();
+    epoch
+}
+
+fn epoch_alive(epoch: u64) -> bool {
+    ACTIVE.load(Ordering::SeqCst) == epoch
 }
 
 fn temp_path(suffix: &str) -> PathBuf {
@@ -93,6 +114,37 @@ fn temp_path(suffix: &str) -> PathBuf {
         SEQ.fetch_add(1, Ordering::Relaxed),
         suffix
     ))
+}
+
+/// 清扫本进程遗留的临时文件（进程被强杀、panic 时留下的）。
+/// 只删自己的，按 pid 前缀匹配，不碰别的程序和别的实例。
+/// `min_age_secs` 用来留余地：正在播的那份刚写出来，不能动。
+fn sweep_temp_files(min_age_secs: u64) {
+    let dir = std::env::temp_dir();
+    let prefix = format!("pot-tts-{}-", std::process::id());
+    let entries = match fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let old_enough = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .map(|t| t.elapsed().map(|e| e.as_secs() >= min_age_secs).unwrap_or(false))
+            .unwrap_or(false);
+        if old_enough && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        debug!("[audio] swept {} stale temp files", removed);
+    }
 }
 
 /// 读掉播放器写到 stderr 的内容并写进日志。
@@ -106,15 +158,16 @@ fn drain_stderr(err_path: &Path) {
 }
 
 /// 阻塞等当前播放结束（或被打断 / 超时）。
-/// None 表示被 stop_audio 打断。
-fn wait_current() -> Option<ExitStatus> {
+/// None 表示被打断（序号变了或被人停掉）。
+fn wait_current(epoch: u64) -> Option<ExitStatus> {
     let started = Instant::now();
     loop {
+        // 别的一轮接管了：不要再等，也不要把它的进程清掉
+        if !epoch_alive(epoch) {
+            return None;
+        }
         let state = {
-            let mut guard = match PLAYER.lock() {
-                Ok(g) => g,
-                Err(_) => return None,
-            };
+            let mut guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
             match guard.as_mut() {
                 Some(child) => match child.try_wait() {
                     Ok(Some(status)) => Some(Some(status)),
@@ -132,7 +185,10 @@ fn wait_current() -> Option<ExitStatus> {
             // 进程还在跑
             None => {}
             Some(status) => {
-                if let Ok(mut guard) = PLAYER.lock() {
+                // 清记录时再查一次序号：从上面读到状态到现在，可能已经被新一轮
+                // 接管并把它的播放器放进去了，不能把别人的进程抹掉。
+                if epoch_alive(epoch) {
+                    let mut guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
                     *guard = None;
                 }
                 return status;
@@ -210,8 +266,11 @@ fn play_blocking(data: String) -> Result<String, Error> {
         ))));
     }
 
-    // 先停掉上一次的播放
-    stop_current();
+    // 先停掉上一次的播放，并抢占本轮编号
+    let epoch = begin_epoch();
+
+    // 上一次如果异常退出，临时文件会留在 /tmp，顺手清一下（只清 2 分钟前的）
+    sweep_temp_files(120);
 
     let audio_path = temp_path("mp3");
     if let Err(e) = fs::write(&audio_path, &bytes) {
@@ -220,14 +279,23 @@ fn play_blocking(data: String) -> Result<String, Error> {
     let file = audio_path.to_string_lossy().to_string();
 
     let mut tried = Vec::new();
-    let result = try_players(&bytes, &file, &mut tried);
+    let result = try_players(&bytes, &file, epoch, &mut tried);
 
     let _ = fs::remove_file(&audio_path);
     result
 }
 
-fn try_players(bytes: &[u8], file: &str, tried: &mut Vec<String>) -> Result<String, Error> {
+fn try_players(
+    bytes: &[u8],
+    file: &str,
+    epoch: u64,
+    tried: &mut Vec<String>,
+) -> Result<String, Error> {
     for player in PLAYERS {
+        // 已被新一轮或 stop_audio 接管，不再尝试后面的播放器
+        if !epoch_alive(epoch) {
+            return Ok(String::new());
+        }
         let err_path = temp_path("err");
 
         let mut command = Command::new(player);
@@ -256,13 +324,29 @@ fn try_players(bytes: &[u8], file: &str, tried: &mut Vec<String>) -> Result<Stri
             }
         };
 
-        if let Ok(mut guard) = PLAYER.lock() {
+        // 先把进程登记到全局，再等它播完。登记前再确认一次本轮仍然有效：
+        // 期间可能已经被新一轮或 stop_audio 接管，那就不该再把进程放进去。
+        // 注意：这个锁只在这里和 wait_current 里短暂持有，不嵌套，不会死锁。
+        let mut child = child;
+        {
+            let mut guard = PLAYER.lock().unwrap_or_else(|e| e.into_inner());
+            if !epoch_alive(epoch) {
+                drop(guard);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(String::new());
+            }
             *guard = Some(child);
         }
 
-        let status = wait_current();
+        let status = wait_current(epoch);
         drain_stderr(&err_path);
         let _ = fs::remove_file(&err_path);
+
+        // 被接管或被打断：直接结束，不要把情况当成播放器失败
+        if !epoch_alive(epoch) {
+            return Ok(String::new());
+        }
 
         match status {
             Some(s) if s.success() => {
@@ -299,7 +383,19 @@ fn try_players(bytes: &[u8], file: &str, tried: &mut Vec<String>) -> Result<Stri
 /// 停止正在播放的音频
 #[tauri::command]
 pub fn stop_audio() {
+    // 把 ACTIVE 换成一个不可能再被取到的值（0 = 没有任何一轮在播），
+    // 正在 await 里的那一轮看到编号变了就会退出，不会接着播下一段。
+    ACTIVE.store(0, Ordering::SeqCst);
     stop_current();
+}
+
+/// 退出前收拾干净：停掉正在响的播放器，删掉本进程的临时文件。
+/// 不收拾的话，用户听了一半直接退出，播放器进程会继续响下去。
+pub fn shutdown() {
+    ACTIVE.store(0, Ordering::SeqCst);
+    stop_current();
+    // 退出时不再有东西在读，全部清掉
+    sweep_temp_files(0);
 }
 
 /// 简单探测：返回哪些系统播放器可用，方便前端和用户排查

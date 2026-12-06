@@ -195,11 +195,15 @@ fn on_view_log_click(app: &AppHandle) {
 }
 fn on_restart_click(app: &AppHandle) {
     info!("============== Restart App ==============");
+    // 重启前也要收拾，否则旧的播放器进程会残留继续响
+    crate::audio::shutdown();
     app.restart();
 }
 fn on_quit_click(app: &AppHandle) {
     app.global_shortcut_manager().unregister_all().unwrap();
     info!("============== Quit App ==============");
+    // 退出前把还在响的播放器和临时文件收拾干净
+    crate::audio::shutdown();
     app.exit(0);
 }
 
