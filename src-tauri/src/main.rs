@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod backup;
 mod clipboard;
 mod cmd;
@@ -16,6 +17,7 @@ mod tray;
 mod updater;
 mod window;
 
+use audio::*;
 use backup::*;
 use clipboard::*;
 use cmd::*;
@@ -151,7 +153,10 @@ fn main() {
             local,
             install_plugin,
             font_list,
-            aliyun
+            aliyun,
+            play_audio,
+            stop_audio,
+            audio_players
         ])
         .on_system_tray_event(tray_event_handler)
         .build(tauri::generate_context!())

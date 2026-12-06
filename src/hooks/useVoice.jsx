@@ -1,7 +1,5 @@
 import { useCallback } from 'react';
-import { Command } from '@tauri-apps/api/shell';
-import { appCacheDir, join } from '@tauri-apps/api/path';
-import { writeBinaryFile, removeFile } from '@tauri-apps/api/fs';
+import { invoke } from '@tauri-apps/api/tauri';
 
 import { osType } from '../utils/env';
 
@@ -12,27 +10,12 @@ import { osType } from '../utils/env';
 // resume() 之后状态变成 interrupted，播放时钟一直是 0。
 // MuJing 在 Linux 上也是绕开浏览器音频、直接调系统程序发声的。
 //
-// 所以这里分两条路：
-//   Linux   → 把音频写进缓存目录，交给系统播放器（pw-play / paplay / ffplay / mpv）
-//   其它平台 → 继续用 WebAudio（原来那条路在 Windows / macOS 上是好的）
+// 所以 Linux 走 Rust 侧的 play_audio 命令（把音频喂给 pw-play / paplay /
+// ffplay / mpv 的 stdin，不落盘也不需要 shell 权限）；其它平台继续用 WebAudio。
 
 let audioContext = null;
 let source = null;
 let playing = false;
-let activeChild = null;
-let tempFiles = [];
-let playToken = 0;
-
-// 按优先级排列，谁先能出声就用谁
-const LINUX_PLAYERS = [
-    { name: 'pw-play', args: [] },
-    { name: 'paplay', args: [] },
-    { name: 'ffplay', args: ['-nodisp', '-autoexit', '-loglevel', 'quiet'] },
-    { name: 'mpv', args: ['--no-video', '--really-quiet'] },
-];
-
-// 记住上一次成功的播放器，避免每次都从头发起失败的尝试
-let preferredPlayer = null;
 
 const getContext = () => {
     if (audioContext === null) {
@@ -52,32 +35,6 @@ export const warmupVoice = () => {
     }
 };
 
-const cleanupFiles = () => {
-    const list = tempFiles;
-    tempFiles = [];
-    for (const file of list) {
-        removeFile(file).catch(() => {});
-    }
-};
-
-const stopAll = () => {
-    playToken += 1;
-    if (source) {
-        try {
-            source.stop();
-        } catch {
-            // 已经播完了
-        }
-        source.disconnect();
-        source = null;
-    }
-    if (activeChild) {
-        activeChild.kill().catch(() => {});
-        activeChild = null;
-    }
-    cleanupFiles();
-};
-
 const toBytes = (data) => {
     if (data instanceof Uint8Array) {
         return data;
@@ -88,87 +45,30 @@ const toBytes = (data) => {
     return new Uint8Array(data);
 };
 
-// 跑一个播放器，返回它是否把音频正常播完
-const run_player = (player, path, token) =>
-    new Promise((resolve) => {
-        let settled = false;
-        let child = null;
-        const finish = (ok) => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve(ok);
-        };
-        const command = new Command(player.name, [...player.args, path]);
-        command.on('close', (payload) => {
-            if (activeChild === child) {
-                activeChild = null;
-            }
-            finish(!payload || payload.code === 0);
-        });
-        command.on('error', () => finish(false));
-        command
-            .spawn()
-            .then((instance) => {
-                if (token !== playToken) {
-                    instance.kill().catch(() => {});
-                    finish(false);
-                    return;
-                }
-                child = instance;
-                activeChild = instance;
-            })
-            .catch(() => finish(false));
-    });
-
-// 依次尝试可用的系统播放器，返回成功与否
-const play_file = async (path, token) => {
-    const ordered = preferredPlayer
-        ? [
-              ...LINUX_PLAYERS.filter((p) => p.name === preferredPlayer),
-              ...LINUX_PLAYERS.filter((p) => p.name !== preferredPlayer),
-          ]
-        : LINUX_PLAYERS;
-    for (const player of ordered) {
-        if (token !== playToken) {
-            return false;
-        }
-        const ok = await run_player(player, path, token);
-        if (ok) {
-            preferredPlayer = player.name;
-            return true;
-        }
+const toBase64 = (bytes) => {
+    const parts = [];
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+        parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + step)));
     }
-    return false;
+    return window.btoa(parts.join(''));
 };
 
-const write_temp = async (bytes, index) => {
-    const cacheDir = await appCacheDir();
-    const path = await join(cacheDir, `pot_tts_${Date.now()}_${index}.mp3`);
-    await writeBinaryFile(path, bytes);
-    tempFiles.push(path);
-    return path;
-};
-
-const play_linux = async (list, token) => {
-    for (let i = 0; i < list.length; i++) {
-        if (token !== playToken) {
-            return;
+const play_linux = async (list) => {
+    for (const item of list) {
+        const bytes = toBytes(item);
+        if (bytes.byteLength === 0) {
+            continue;
         }
-        const path = await write_temp(toBytes(list[i]), i);
-        if (token !== playToken) {
-            return;
-        }
-        const ok = await play_file(path, token);
-        if (!ok) {
-            throw new Error('No audio player could play the file');
-        }
+        await invoke('play_audio', { data: toBase64(bytes) });
     }
-    cleanupFiles();
 };
 
-const play_webaudio = async (list, token) => {
+const stop_linux = () => {
+    invoke('stop_audio').catch(() => {});
+};
+
+const play_webaudio = async (list) => {
     const context = getContext();
     if (context.state !== 'running') {
         await context.resume().catch(() => {});
@@ -181,13 +81,7 @@ const play_webaudio = async (list, token) => {
         }
         buffers.push(await context.decodeAudioData(bytes.slice().buffer));
     }
-    if (buffers.length === 0) {
-        throw new Error('Empty audio');
-    }
     for (let i = 0; i < buffers.length; i++) {
-        if (token !== playToken) {
-            return;
-        }
         await new Promise((resolve) => {
             source = context.createBufferSource();
             source.buffer = buffers[i];
@@ -199,9 +93,6 @@ const play_webaudio = async (list, token) => {
             };
             source.start();
         });
-        if (i < buffers.length - 1) {
-            await new Promise((resolve) => setTimeout(resolve, 60));
-        }
     }
 };
 
@@ -209,7 +100,17 @@ export const useVoice = () => {
     const playOrStop = useCallback(async (data) => {
         if (playing) {
             playing = false;
-            stopAll();
+            if (osType === 'Linux') {
+                stop_linux();
+            } else if (source) {
+                try {
+                    source.stop();
+                } catch {
+                    // 已经播完了
+                }
+                source.disconnect();
+                source = null;
+            }
             return;
         }
         if (!data) {
@@ -220,19 +121,14 @@ export const useVoice = () => {
             return;
         }
         playing = true;
-        const token = (playToken += 1);
         try {
             if (osType === 'Linux') {
-                await play_linux(list, token);
+                await play_linux(list);
             } else {
-                await play_webaudio(list, token);
+                await play_webaudio(list);
             }
-        } catch (e) {
-            console.error(e);
         } finally {
-            if (token === playToken) {
-                playing = false;
-            }
+            playing = false;
         }
     });
 
