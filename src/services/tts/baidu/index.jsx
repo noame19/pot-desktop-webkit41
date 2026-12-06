@@ -1,6 +1,7 @@
 import { fetch } from '@tauri-apps/api/http';
 
 import { schedule } from '../../../utils/request';
+import { EMPTY_TEXT_ERROR, has_speakable, to_audio_bytes } from '../shared';
 
 // 百度翻译网页版自带的朗读接口，免密钥。
 // 只支持中文、英文、日文、韩文；其它语言会返回 403。
@@ -9,13 +10,14 @@ import { schedule } from '../../../utils/request';
 
 const CHUNK_LIMIT = 300;
 
-// 按标点尽量切在自然停顿处，实在没有标点就硬切
+// 按标点尽量切在自然停顿处，实在没有标点就硬切。
+// 过滤掉没有可读字符的块，避免为空文本去请求接口。
 export function split_chunks(text, limit = CHUNK_LIMIT) {
     const trimmed = text.trim();
     if (trimmed.length <= limit) {
-        return [trimmed];
+        return has_speakable(trimmed) ? [trimmed] : [];
     }
-    const sentences = trimmed.split(/(?<=[，。！？；,.!?;\n、：:])/).filter((s) => s.trim() !== '');
+    const sentences = trimmed.split(/(?<=[，。！？；,.!?;\n、：:])/).filter((s) => has_speakable(s));
     const chunks = [];
     let current = '';
     for (const sentence of sentences) {
@@ -25,7 +27,10 @@ export function split_chunks(text, limit = CHUNK_LIMIT) {
                 current = '';
             }
             for (let i = 0; i < sentence.length; i += limit) {
-                chunks.push(sentence.slice(i, i + limit));
+                const piece = sentence.slice(i, i + limit);
+                if (has_speakable(piece)) {
+                    chunks.push(piece);
+                }
             }
             continue;
         }
@@ -39,7 +44,7 @@ export function split_chunks(text, limit = CHUNK_LIMIT) {
     if (current !== '') {
         chunks.push(current);
     }
-    return chunks.length > 0 ? chunks : [trimmed];
+    return chunks;
 }
 
 async function fetch_chunk(text, lang, spd) {
@@ -60,21 +65,25 @@ async function fetch_chunk(text, lang, spd) {
         e.status = res.status;
         throw e;
     }
-    const data = res.data;
-    if (!data || (data.byteLength !== undefined && data.byteLength === 0)) {
-        throw new Error('Empty audio response');
-    }
-    return data;
+    return to_audio_bytes(res.data);
 }
 
 export async function tts(text, lang, options = {}) {
     const spd = options?.config?.spd ?? 3;
     const chunks = split_chunks(text);
+    if (chunks.length === 0) {
+        throw new Error(EMPTY_TEXT_ERROR);
+    }
     if (chunks.length === 1) {
         return await fetch_chunk(chunks[0], lang, spd);
     }
-    // 多段时按顺序连播
-    return await Promise.all(chunks.map((c) => fetch_chunk(c, lang, spd)));
+    // 多段时按顺序连播。顺序请求（而不是 Promise.all）：并发会把接口打急，
+    // 而且播放器本来就是按顺序播，没必要提前把全部音频拉下来。
+    const list = [];
+    for (const chunk of chunks) {
+        list.push(await fetch_chunk(chunk, lang, spd));
+    }
+    return list;
 }
 
 export * from './Config';

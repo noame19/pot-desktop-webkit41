@@ -78,10 +78,13 @@ done
 #     libappindicator3.so.1 for the tray icon, so the linker never sees it;
 #   * OCR shells out to the `tesseract` binary;
 #   * selection is read through wl-paste, because the selection crate does not
-#     know about ext-data-control and returns an empty string on KWin Wayland.
+#     know about ext-data-control and returns an empty string on KWin Wayland;
+#   * TTS playback shells out to ffplay / pw-play / paplay, so the package must
+#     pull in at least one of them or the speak button stays silent.
 deps[libayatana-appindicator-gtk3]=1
 deps[tesseract]=1
 deps[wl-clipboard]=1
+deps[ffmpeg-free]=1
 
 requires=$(printf '%s\n' "${!deps[@]}" | sort | tr '\n' ' ' | sed 's/ $//')
 echo "Requires: $requires"

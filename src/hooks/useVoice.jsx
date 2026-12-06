@@ -10,12 +10,18 @@ import { osType } from '../utils/env';
 // resume() 之后状态变成 interrupted，播放时钟一直是 0。
 // MuJing 在 Linux 上也是绕开浏览器音频、直接调系统程序发声的。
 //
-// 所以 Linux 走 Rust 侧的 play_audio 命令（把音频喂给 pw-play / paplay /
-// ffplay / mpv 的 stdin，不落盘也不需要 shell 权限）；其它平台继续用 WebAudio。
+// 所以 Linux 走 Rust 侧的 play_audio 命令（音频先落临时文件，再交给
+// ffplay / pw-play / paplay 播放，不需要 shell 权限）；其它平台继续用 WebAudio。
+//
+// play_audio 会等播放结束才返回，所以下面按顺序 await，多段才能真正连播；
+// 中途用户再点一次会先触发 stop_linux 打断。
 
 let audioContext = null;
 let source = null;
 let playing = false;
+// 每次播放/停止都递一，旧的那一轮多段连播看到编号变了就自己退出，
+// 否则用户中途再点一次后，被打断的那一轮还会接着播下一段。
+let runId = 0;
 
 const getContext = () => {
     if (audioContext === null) {
@@ -54,12 +60,16 @@ const toBase64 = (bytes) => {
     return window.btoa(parts.join(''));
 };
 
-const play_linux = async (list) => {
+const play_linux = async (list, myRun) => {
     for (const item of list) {
+        if (myRun !== runId) {
+            return;
+        }
         const bytes = toBytes(item);
         if (bytes.byteLength === 0) {
             continue;
         }
+        // play_audio 阻塞到这一段播完才返回，出错会抛到界面上
         await invoke('play_audio', { data: toBase64(bytes) });
     }
 };
@@ -100,6 +110,8 @@ export const useVoice = () => {
     const playOrStop = useCallback(async (data) => {
         if (playing) {
             playing = false;
+            // 作废正在进行的那一轮连播
+            runId += 1;
             if (osType === 'Linux') {
                 stop_linux();
             } else if (source) {
@@ -121,14 +133,19 @@ export const useVoice = () => {
             return;
         }
         playing = true;
+        runId += 1;
+        const myRun = runId;
         try {
             if (osType === 'Linux') {
-                await play_linux(list);
+                await play_linux(list, myRun);
             } else {
                 await play_webaudio(list);
             }
         } finally {
-            playing = false;
+            // 只清自己这一轮的状态，不要盖掉后来者的
+            if (myRun === runId) {
+                playing = false;
+            }
         }
     });
 

@@ -206,7 +206,7 @@ export default function SourceArea(props) {
                 config: pluginConfig,
                 utils,
             });
-            speak(data);
+            await speak(data);
         } else {
             if (!(detected in builtinTtsServices[getServiceName(instanceKey)].Language)) {
                 throw new Error('Language not supported');
@@ -219,7 +219,7 @@ export default function SourceArea(props) {
                     config: instanceConfig,
                 }
             );
-            speak(data);
+            await speak(data);
         }
     };
 
