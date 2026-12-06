@@ -12,10 +12,10 @@ import { tts } from './index';
 export function Config(props) {
     const { instanceKey, updateServiceList, onClose } = props;
     const { t } = useTranslation();
-    const [youdaoConfig, setYoudaoConfig] = useConfig(
+    const [googleConfig, setGoogleConfig] = useConfig(
         instanceKey,
         {
-            [INSTANCE_NAME_CONFIG_KEY]: t('services.tts.youdao.title'),
+            [INSTANCE_NAME_CONFIG_KEY]: t('services.tts.google.title'),
         },
         { sync: false }
     );
@@ -23,14 +23,14 @@ export function Config(props) {
     const toastStyle = useToastStyle();
 
     return (
-        youdaoConfig !== null && (
+        googleConfig !== null && (
             <>
                 <Toaster />
                 <div className='config-item'>
                     <Input
                         label={t('services.instance_name')}
                         labelPlacement='outside-left'
-                        value={youdaoConfig[INSTANCE_NAME_CONFIG_KEY]}
+                        value={googleConfig[INSTANCE_NAME_CONFIG_KEY]}
                         variant='bordered'
                         classNames={{
                             base: 'justify-between',
@@ -38,8 +38,8 @@ export function Config(props) {
                             mainWrapper: 'max-w-[50%]',
                         }}
                         onValueChange={(value) => {
-                            setYoudaoConfig({
-                                ...youdaoConfig,
+                            setGoogleConfig({
+                                ...googleConfig,
                                 [INSTANCE_NAME_CONFIG_KEY]: value,
                             });
                         }}
@@ -55,10 +55,10 @@ export function Config(props) {
                         color='primary'
                         onPress={() => {
                             setIsLoading(true);
-                            tts('hello', Language.en, { config: youdaoConfig }).then(
+                            tts('hello', Language.en, { config: googleConfig }).then(
                                 () => {
                                     setIsLoading(false);
-                                    setYoudaoConfig(youdaoConfig, true);
+                                    setGoogleConfig(googleConfig, true);
                                     updateServiceList(instanceKey);
                                     onClose();
                                 },

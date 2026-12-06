@@ -427,12 +427,12 @@
                 }
             },
             "tts": {
-                "youdao": {
-                    "title": "有道"
-                },
                 "baidu": {
                     "title": "百度",
                     "spd": "語速"
+                },
+                "google": {
+                    "title": "谷歌"
                 }
             },
             "collection": {

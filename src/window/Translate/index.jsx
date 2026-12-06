@@ -76,7 +76,7 @@ export default function Translate() {
         'ecdict',
     ]);
     const [recognizeServiceInstanceList] = useConfig('recognize_service_list', ['system', 'tesseract']);
-    const [ttsServiceInstanceList] = useConfig('tts_service_list', []);
+    const [ttsServiceInstanceList] = useConfig('tts_service_list', ['baidu', 'google']);
     const [collectionServiceInstanceList] = useConfig('collection_service_list', []);
     const [hideLanguage] = useConfig('hide_language', false);
     const [pined, setPined] = useState(false);
@@ -172,7 +172,18 @@ export default function Translate() {
                     const infoStr = await readTextFile(`plugins/${serviceType}/${plugin.name}/info.json`, {
                         dir: BaseDirectory.AppConfig,
                     });
-                    let pluginInfo = JSON.parse(infoStr);
+                    // 插件的 info.json 坏掉不应该让整个翻译窗口挂掉
+                    let pluginInfo;
+                    try {
+                        pluginInfo = JSON.parse(infoStr);
+                    } catch (e) {
+                        console.warn(`skip broken plugin ${serviceType}/${plugin.name}`, e);
+                        continue;
+                    }
+                    if (!pluginInfo || typeof pluginInfo !== 'object') {
+                        console.warn(`skip plugin ${serviceType}/${plugin.name} without a valid info.json`);
+                        continue;
+                    }
                     if ('icon' in pluginInfo) {
                         const appConfigDirPath = await appConfigDir();
                         const iconPath = await join(

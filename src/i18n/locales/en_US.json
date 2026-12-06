@@ -430,12 +430,12 @@
                 }
             },
             "tts": {
-                "youdao": {
-                    "title": "Youdao"
-                },
                 "baidu": {
                     "title": "Baidu",
                     "spd": "Speed"
+                },
+                "google": {
+                    "title": "Google"
                 }
             },
             "collection": {

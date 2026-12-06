@@ -14,7 +14,7 @@ import { LuDelete } from 'react-icons/lu';
 import { invoke } from '@tauri-apps/api';
 import { atom, useAtom, useAtomValue } from 'jotai';
 import { getServiceName, getServiceSouceType, ServiceSourceType } from '../../../../utils/service_instance';
-import { useConfig, useSyncAtom, useVoice, useToastStyle } from '../../../../hooks';
+import { useConfig, useSyncAtom, useVoice, useToastStyle, warmupVoice } from '../../../../hooks';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as recognizeServices from '../../../../services/recognize';
 import * as builtinTtsServices from '../../../../services/tts';
@@ -41,7 +41,7 @@ export default function SourceArea(props) {
     const [deleteNewline] = useConfig('translate_delete_newline', false);
     const [recognizeLanguage] = useConfig('recognize_language', 'auto');
     const [recognizeServiceList] = useConfig('recognize_service_list', ['system', 'tesseract']);
-    const [ttsServiceList] = useConfig('tts_service_list', []);
+    const [ttsServiceList] = useConfig('tts_service_list', ['baidu', 'google']);
     const [hideWindow] = useConfig('translate_hide_window', false);
     const [hideSource] = useConfig('hide_source', false);
     const [ttsPluginInfo, setTtsPluginInfo] = useState();
@@ -184,8 +184,9 @@ export default function SourceArea(props) {
     };
 
     const handleSpeak = async () => {
-        // No built-in TTS service ships any more, so an empty list is expected.
-        // Touching [0] of it would throw and take the window down with it.
+        // 必须在用户点击的同步调用栈里唤醒 AudioContext，WebKitGTK 的 autoplay
+        // 策略会把未唤醒的上下文一直挂在 suspended，播放时完全静音。
+        warmupVoice();
         if (!ttsServiceList || ttsServiceList.length === 0) {
             throw new Error('No text-to-speech service is configured');
         }

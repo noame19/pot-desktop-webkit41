@@ -34,7 +34,7 @@ import useMeasure from 'react-use-measure';
 
 import * as builtinCollectionServices from '../../../../services/collection';
 import { sourceLanguageAtom, targetLanguageAtom } from '../LanguageArea';
-import { useConfig, useToastStyle, useVoice } from '../../../../hooks';
+import { useConfig, useToastStyle, useVoice, warmupVoice } from '../../../../hooks';
 import { sourceTextAtom, detectLanguageAtom } from '../SourceArea';
 import { invoke_plugin } from '../../../../utils/invoke_plugin';
 import * as builtinServices from '../../../../services/translate';
@@ -72,7 +72,7 @@ export default function TargetArea(props) {
 
     const [appFontSize] = useConfig('app_font_size', 16);
     const [collectionServiceList] = useConfig('collection_service_list', []);
-    const [ttsServiceList] = useConfig('tts_service_list', []);
+    const [ttsServiceList] = useConfig('tts_service_list', ['baidu', 'google']);
     const [translateSecondLanguage] = useConfig('translate_second_language', 'en');
     const [historyDisable] = useConfig('history_disable', false);
     const [isLoading, setIsLoading] = useState(false);
@@ -467,6 +467,9 @@ export default function TargetArea(props) {
 
     // handle tts speak
     const handleSpeak = async () => {
+        // 必须在用户点击的同步调用栈里唤醒 AudioContext，WebKitGTK 的 autoplay
+        // 策略会把未唤醒的上下文一直挂在 suspended，播放时完全静音。
+        warmupVoice();
         if (!ttsServiceList || ttsServiceList.length === 0) {
             throw new Error('No text-to-speech service is configured');
         }
