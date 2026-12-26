@@ -9,7 +9,8 @@
         "preview": "vite preview",
         "tauri": "tauri",
         "updater": "node updater/updater.mjs",
-        "updater:fixRuntime": "node updater/updater-for-fix-runtime.mjs"
+        "updater:fixRuntime": "node updater/updater-for-fix-runtime.mjs",
+        "test": "node --test tests/*.test.js"
     },
     "dependencies": {
         "@nextui-org/react": "^2.4.8",
