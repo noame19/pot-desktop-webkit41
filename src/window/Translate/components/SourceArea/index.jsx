@@ -58,8 +58,11 @@ export default function SourceArea(props) {
         if (hideWindow) {
             appWindow.hide();
         } else {
-            appWindow.show();
-            appWindow.setFocus();
+            try {
+                await appWindow.unminimize();
+            } catch {}
+            await appWindow.show();
+            await appWindow.setFocus();
         }
         // 清空检测语言
         setDetectLanguage('');
@@ -496,7 +499,7 @@ export default function SourceArea(props) {
                 className='bg-content1 rounded-[10px] mt-[1px] pb-0'
             >
                 <Toaster />
-                <CardBody className='bg-content1 p-[12px] pb-0 max-h-[40vh] overflow-y-auto'>
+                <CardBody className='bg-content1 p-[12px] pb-0 max-h-[var(--box-max-height)] overflow-y-auto'>
                     <HighlightTextarea
                         autoFocus
                         rows={2}

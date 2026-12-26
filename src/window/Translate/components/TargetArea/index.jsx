@@ -635,7 +635,7 @@ export default function TargetArea(props) {
                                 ref={textAreaRef}
                                 rows={1}
                                 readOnly
-                                className='h-0 select-text outline-none'
+                                className='h-0 select-text outline-none overflow-y-auto max-h-[var(--box-max-height)]'
                                 fontSize={appFontSize}
                                 value={result}
                                 ranges={thisTargetRanges}

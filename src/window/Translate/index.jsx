@@ -1,11 +1,11 @@
 import { readDir, BaseDirectory, readTextFile, exists } from '@tauri-apps/api/fs';
 import { DragDropContext, Draggable, Droppable } from 'react-beautiful-dnd';
-import { appWindow, currentMonitor } from '@tauri-apps/api/window';
+import { appWindow, currentMonitor, LogicalSize, PhysicalPosition } from '@tauri-apps/api/window';
 import { appConfigDir, join } from '@tauri-apps/api/path';
 import { convertFileSrc } from '@tauri-apps/api/tauri';
 import { Spacer, Button } from '@nextui-org/react';
 import { AiFillCloseCircle } from 'react-icons/ai';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { BsPinFill } from 'react-icons/bs';
 
@@ -16,6 +16,7 @@ import { osType } from '../../utils/env';
 import { useConfig } from '../../hooks';
 import { store } from '../../utils/store';
 import { info } from 'tauri-plugin-log-api';
+import { computeWindowHeight, boxMaxHeight, fitWindowY } from '../../utils/windowSize';
 
 let blurTimeout = null;
 let resizeTimeout = null;
@@ -65,7 +66,6 @@ void listen('tauri://move', () => {
 
 export default function Translate() {
     const [closeOnBlur] = useConfig('translate_close_on_blur', true);
-    const [alwaysOnTop] = useConfig('translate_always_on_top', false);
     const [windowPosition] = useConfig('translate_window_position', 'mouse');
     const [rememberWindowSize] = useConfig('translate_remember_window_size', false);
     const [translateServiceInstanceList, setTranslateServiceInstanceList] = useConfig('translate_service_list', [
@@ -79,8 +79,10 @@ export default function Translate() {
     const [ttsServiceInstanceList] = useConfig('tts_service_list', ['baidu', 'google']);
     const [collectionServiceInstanceList] = useConfig('collection_service_list', []);
     const [hideLanguage] = useConfig('hide_language', false);
-    const [pined, setPined] = useState(false);
+    const [pined, setPined] = useState(true);
+    const [screenHeight, setScreenHeight] = useState(null);
     const [pluginList, setPluginList] = useState(null);
+    const contentRef = useRef(null);
     const [serviceInstanceConfigMap, setServiceInstanceConfigMap] = useState(null);
     const reorder = (list, startIndex, endIndex) => {
         const result = Array.from(list);
@@ -100,14 +102,9 @@ export default function Translate() {
             unlistenBlur();
         }
     }, [closeOnBlur]);
-    // 是否默认置顶
     useEffect(() => {
-        if (alwaysOnTop !== null && alwaysOnTop) {
-            appWindow.setAlwaysOnTop(true);
-            unlistenBlur();
-            setPined(true);
-        }
-    }, [alwaysOnTop]);
+        appWindow.setAlwaysOnTop(true);
+    }, []);
     // 保存窗口位置
     useEffect(() => {
         if (windowPosition !== null && windowPosition === 'pre_state') {
@@ -134,6 +131,63 @@ export default function Translate() {
             };
         }
     }, [windowPosition]);
+    useEffect(() => {
+        let disposed = false;
+        let raf = null;
+        let busy = false;
+        const measure = async () => {
+            if (disposed || busy) return;
+            const el = contentRef.current;
+            if (!el) return;
+            const contentHeight = el.scrollHeight;
+            if (!contentHeight) return;
+            busy = true;
+            try {
+                const monitor = await currentMonitor();
+                if (!monitor || disposed) return;
+                const factor = monitor.scaleFactor;
+                const screenH = monitor.size.height / factor;
+                setScreenHeight(screenH);
+                const header = osType === 'Linux' ? 37 : 35;
+                const desired = computeWindowHeight(contentHeight, screenH, header);
+                const size = await appWindow.outerSize();
+                if (disposed) return;
+                const logical = size.toLogical(factor);
+                if (Math.abs(logical.height - desired) < 1) return;
+                await appWindow.setSize(new LogicalSize(logical.width, desired));
+                const pos = await appWindow.outerPosition();
+                const monTop = monitor.position.y / factor;
+                const currentY = pos.y / factor;
+                const y = fitWindowY(currentY, desired, monTop, screenH);
+                if (Math.abs(y - currentY) > 1) {
+                    await appWindow.setPosition(
+                        new PhysicalPosition(Math.round(pos.x), Math.round(y * factor))
+                    );
+                }
+            } finally {
+                busy = false;
+            }
+        };
+        const schedule = () => {
+            if (raf) cancelAnimationFrame(raf);
+            raf = requestAnimationFrame(() => {
+                measure();
+            });
+        };
+        const observer = new ResizeObserver(schedule);
+        if (contentRef.current) observer.observe(contentRef.current);
+        schedule();
+        const timers = [0, 100, 300].map((delay) => setTimeout(schedule, delay));
+        const focusListener = listen('tauri://focus', schedule);
+        return () => {
+            disposed = true;
+            observer.disconnect();
+            timers.forEach((timer) => clearTimeout(timer));
+            if (raf) cancelAnimationFrame(raf);
+            focusListener.then((f) => f());
+        };
+    }, [pluginList]);
+
     // 保存窗口大小
     useEffect(() => {
         if (rememberWindowSize !== null && rememberWindowSize) {
@@ -147,7 +201,6 @@ export default function Translate() {
                         const monitor = await currentMonitor();
                         const factor = monitor.scaleFactor;
                         size = size.toLogical(factor);
-                        await store.set('translate_window_height', parseInt(size.height));
                         await store.set('translate_window_width', parseInt(size.width));
                         await store.save();
                     }
@@ -244,6 +297,7 @@ export default function Translate() {
                 className={`bg-background h-screen w-screen ${
                     osType === 'Linux' && 'rounded-[10px] border-1 border-default-100'
                 }`}
+                style={{ '--box-max-height': screenHeight ? `${boxMaxHeight(screenHeight)}px` : '40vh' }}
             >
                 <div
                     className='fixed top-[5px] left-[5px] right-[5px] h-[30px]'
@@ -257,16 +311,9 @@ export default function Translate() {
                         disableAnimation
                         className='my-auto bg-transparent'
                         onPress={() => {
-                            if (pined) {
-                                if (closeOnBlur) {
-                                    unlisten = listenBlur();
-                                }
-                                appWindow.setAlwaysOnTop(false);
-                            } else {
-                                unlistenBlur();
-                                appWindow.setAlwaysOnTop(true);
-                            }
-                            setPined(!pined);
+                            const next = !pined;
+                            appWindow.setAlwaysOnTop(next);
+                            setPined(next);
                         }}
                     >
                         <BsPinFill className={`text-[20px] ${pined ? 'text-primary' : 'text-default-400'}`} />
@@ -286,7 +333,10 @@ export default function Translate() {
                 </div>
                 <div className={`${osType === 'Linux' ? 'h-[calc(100vh-37px)]' : 'h-[calc(100vh-35px)]'} px-[8px]`}>
                     <div className='h-full overflow-y-auto'>
-                        <div>
+                        <div
+                            ref={contentRef}
+                            className='pb-[4px]'
+                        >
                             {serviceInstanceConfigMap !== null && (
                                 <SourceArea
                                     pluginList={pluginList}
