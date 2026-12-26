@@ -395,14 +395,22 @@ export default function TargetArea(props) {
         }
     };
 
-    // hide empty textarea
     useEffect(() => {
-        if (textAreaRef.current !== null) {
-            textAreaRef.current.style.height = '0px';
-            if (result !== '') {
-                textAreaRef.current.style.height = textAreaRef.current.scrollHeight + 'px';
+        const resize = () => {
+            if (textAreaRef.current !== null) {
+                textAreaRef.current.style.height = '0px';
+                if (result !== '') {
+                    textAreaRef.current.style.height = textAreaRef.current.scrollHeight + 'px';
+                }
             }
-        }
+        };
+        resize();
+        const timers = [0, 50, 200].map((delay) => setTimeout(resize, delay));
+        window.addEventListener('resize', resize);
+        return () => {
+            timers.forEach((timer) => clearTimeout(timer));
+            window.removeEventListener('resize', resize);
+        };
     }, [result]);
 
     // ---- 选区互照 ----

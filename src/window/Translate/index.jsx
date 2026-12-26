@@ -133,8 +133,9 @@ export default function Translate() {
     }, [windowPosition]);
     useEffect(() => {
         let disposed = false;
-        let raf = null;
+        let timer = null;
         let busy = false;
+        let measuredOnce = false;
         const measure = async () => {
             if (disposed || busy) return;
             const el = contentRef.current;
@@ -153,6 +154,7 @@ export default function Translate() {
                 const size = await appWindow.outerSize();
                 if (disposed) return;
                 const logical = size.toLogical(factor);
+                measuredOnce = true;
                 if (Math.abs(logical.height - desired) < 1) return;
                 await appWindow.setSize(new LogicalSize(logical.width, desired));
                 const pos = await appWindow.outerPosition();
@@ -168,22 +170,24 @@ export default function Translate() {
                 busy = false;
             }
         };
-        const schedule = () => {
-            if (raf) cancelAnimationFrame(raf);
-            raf = requestAnimationFrame(() => {
+        const schedule = (delay = 120) => {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => {
                 measure();
-            });
+            }, delay);
         };
-        const observer = new ResizeObserver(schedule);
+        const observer = new ResizeObserver(() => schedule(120));
         if (contentRef.current) observer.observe(contentRef.current);
-        schedule();
-        const timers = [0, 100, 300].map((delay) => setTimeout(schedule, delay));
-        const focusListener = listen('tauri://focus', schedule);
+        schedule(0);
+        const timers = [0, 100, 300].map((delay) => setTimeout(() => schedule(0), delay));
+        const focusListener = listen('tauri://focus', () => {
+            if (!measuredOnce) schedule(0);
+        });
         return () => {
             disposed = true;
             observer.disconnect();
-            timers.forEach((timer) => clearTimeout(timer));
-            if (raf) cancelAnimationFrame(raf);
+            if (timer) clearTimeout(timer);
+            timers.forEach((t) => clearTimeout(t));
             focusListener.then((f) => f());
         };
     }, [pluginList]);
@@ -332,7 +336,7 @@ export default function Translate() {
                     </Button>
                 </div>
                 <div className={`${osType === 'Linux' ? 'h-[calc(100vh-37px)]' : 'h-[calc(100vh-35px)]'} px-[8px]`}>
-                    <div className='h-full overflow-y-auto'>
+                    <div className='h-full overflow-y-scroll'>
                         <div
                             ref={contentRef}
                             className='pb-[4px]'
@@ -343,60 +347,62 @@ export default function Translate() {
                                     serviceInstanceConfigMap={serviceInstanceConfigMap}
                                 />
                             )}
-                        </div>
-                        <div className={`${hideLanguage && 'hidden'}`}>
-                            <LanguageArea />
-                            <Spacer y={2} />
-                        </div>
-                        <DragDropContext onDragEnd={onDragEnd}>
-                            <Droppable
-                                droppableId='droppable'
-                                direction='vertical'
-                            >
-                                {(provided) => (
-                                    <div
-                                        ref={provided.innerRef}
-                                        {...provided.droppableProps}
-                                    >
-                                        {translateServiceInstanceList !== null &&
-                                            serviceInstanceConfigMap !== null &&
-                                            translateServiceInstanceList.map((serviceInstanceKey, index) => {
-                                                const config = serviceInstanceConfigMap[serviceInstanceKey] ?? {};
-                                                const enable = config['enable'] ?? true;
+                            <div className={`${hideLanguage && 'hidden'}`}>
+                                <LanguageArea />
+                                <Spacer y={2} />
+                            </div>
+                            <DragDropContext onDragEnd={onDragEnd}>
+                                <Droppable
+                                    droppableId='droppable'
+                                    direction='vertical'
+                                >
+                                    {(provided) => (
+                                        <div
+                                            ref={provided.innerRef}
+                                            {...provided.droppableProps}
+                                        >
+                                            {translateServiceInstanceList !== null &&
+                                                serviceInstanceConfigMap !== null &&
+                                                translateServiceInstanceList.map((serviceInstanceKey, index) => {
+                                                    const config = serviceInstanceConfigMap[serviceInstanceKey] ?? {};
+                                                    const enable = config['enable'] ?? true;
 
-                                                return enable ? (
-                                                    <Draggable
-                                                        key={serviceInstanceKey}
-                                                        draggableId={serviceInstanceKey}
-                                                        index={index}
-                                                    >
-                                                        {(provided) => (
-                                                            <div
-                                                                ref={provided.innerRef}
-                                                                {...provided.draggableProps}
-                                                            >
-                                                                <TargetArea
-                                                                    {...provided.dragHandleProps}
-                                                                    index={index}
-                                                                    name={serviceInstanceKey}
-                                                                    translateServiceInstanceList={
-                                                                        translateServiceInstanceList
-                                                                    }
-                                                                    pluginList={pluginList}
-                                                                    serviceInstanceConfigMap={serviceInstanceConfigMap}
-                                                                />
-                                                                <Spacer y={2} />
-                                                            </div>
-                                                        )}
-                                                    </Draggable>
-                                                ) : (
-                                                    <></>
-                                                );
-                                            })}
-                                    </div>
-                                )}
-                            </Droppable>
-                        </DragDropContext>
+                                                    return enable ? (
+                                                        <Draggable
+                                                            key={serviceInstanceKey}
+                                                            draggableId={serviceInstanceKey}
+                                                            index={index}
+                                                        >
+                                                            {(provided) => (
+                                                                <div
+                                                                    ref={provided.innerRef}
+                                                                    {...provided.draggableProps}
+                                                                >
+                                                                    <TargetArea
+                                                                        {...provided.dragHandleProps}
+                                                                        index={index}
+                                                                        name={serviceInstanceKey}
+                                                                        translateServiceInstanceList={
+                                                                            translateServiceInstanceList
+                                                                        }
+                                                                        pluginList={pluginList}
+                                                                        serviceInstanceConfigMap={
+                                                                            serviceInstanceConfigMap
+                                                                        }
+                                                                    />
+                                                                    <Spacer y={2} />
+                                                                </div>
+                                                            )}
+                                                        </Draggable>
+                                                    ) : (
+                                                        <></>
+                                                    );
+                                                })}
+                                        </div>
+                                    )}
+                                </Droppable>
+                            </DragDropContext>
+                        </div>
                     </div>
                 </div>
             </div>

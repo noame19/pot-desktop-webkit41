@@ -290,11 +290,11 @@ export default function SourceArea(props) {
 
     useEffect(() => {
         resizeTextArea();
-        // The window is built hidden and only shown once new_text arrives, so
-        // the measurement above can still run against a zero-size layout.
         const timers = [0, 50, 200].map((delay) => setTimeout(resizeTextArea, delay));
+        window.addEventListener('resize', resizeTextArea);
         return () => {
             timers.forEach((timer) => clearTimeout(timer));
+            window.removeEventListener('resize', resizeTextArea);
         };
     }, [sourceText]);
 
